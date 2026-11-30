@@ -12,7 +12,7 @@
 <title>Mes dossiers PLU</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Public+Sans:wght@400;600;800&family=Source+Serif+4:wght@400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 <div class="app">
@@ -22,21 +22,27 @@
   <main id="v-list">
     <form id="f" class="pad">
       <div class="field colle"><label for="colle">Coller ici le plan de vente ou de lotissement</label><textarea id="colle" rows="4" placeholder="Colle ici le texte ou une capture d'écran du plan de vente, du plan de lotissement ou de l'annonce : je trouve l'adresse, la section et le n° de parcelle tout seul."></textarea><div class="colrow"><button class="ghost" id="paste" type="button">Coller</button><label class="ghost file">Capture d'écran<input type="file" id="capfile" accept="image/*" multiple></label></div><div class="caps" id="caps"></div><p class="trouve" id="trouve" hidden></p><button class="lien" id="effacer" type="button" hidden>Tout effacer</button></div>
+      <div class="row2">
+        <div><label for="client">Nom du client</label><input id="client" placeholder="ex. M. et Mme Martin" autocomplete="off" autocapitalize="words"></div>
+        <div><label for="lotis">Lotissement ou terrain</label><input id="lotis" placeholder="ex. Bellevue" autocomplete="off" autocapitalize="words"></div>
+      </div>
       <div class="field"><label for="adr">Adresse du bien</label><input id="adr" placeholder="ex. 12 rue de la Mairie, Notre-Dame-d'Oé" autocomplete="off"><ul id="sugg" class="sugg" hidden></ul></div>
       <div class="row2">
         <div><label for="sec">Section cadastrale</label><input id="sec" placeholder="ex. ZA" autocomplete="off" autocapitalize="characters"></div>
         <div><label for="num">N° de parcelle</label><input id="num" placeholder="ex. 123" inputmode="numeric" autocomplete="off"></div>
       </div>
+      <div class="deja" id="deja" hidden></div>
       <button class="go" id="go" type="submit">Créer le dossier</button>
       <p class="err" id="err"></p>
     </form>
     <div class="pad">
-      <h2>Mes cases</h2>
-      <ol class="list" id="preview"></ol>
       <div id="hist" hidden>
         <h2>Mes dossiers déjà faits</h2>
+        <input id="cherche" type="search" placeholder="Rechercher : client, lotissement, adresse…" autocomplete="off">
         <ul class="dossiers" id="dl"></ul>
       </div>
+      <h2>Mes cases</h2>
+      <ol class="list" id="preview"></ol>
       <details class="save"><summary>Sauvegarde</summary><div class="tools"><button class="ghost" id="exp" type="button">Sauvegarder mes dossiers dans un fichier</button><label class="ghost file">Restaurer un fichier<input type="file" id="imp" accept=".json,application/json"></label></div></details>
       <p class="foot" id="ver"></p>
     </div>
@@ -53,7 +59,7 @@
   </main>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="cases.js?v=13"></script>
-<script src="app.js?v=13"></script>
+<script src="cases.js?v=14"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

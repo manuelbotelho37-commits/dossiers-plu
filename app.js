@@ -83,8 +83,10 @@ function renderList() {
   const a = load();
   $("preview").innerHTML = lesCases().map((c, i) => `<li class="case"><div class="ch"><input class="nom" data-i="${i}" value="${esc(c.t)}" placeholder="Écris ici le nom de la case" aria-label="Nom de la case ${i + 1}" enterkeyhint="done"></div><div class="body">&nbsp;</div></li>`).join("");
   $("hist").hidden = !a.length;
-  $("dl").innerHTML = a.length ? a.map(d => `<li data-id="${esc(d.id)}"><span><span class="z">${esc(d.zone?.libelle || "")}</span>${esc(d.titre)}</span><small>${esc(d.date)}</small></li>`).join("")
-    : `<li style="cursor:default"><span>Aucun dossier pour l'instant. Tape une adresse ci-dessus.</span></li>`;
+  const q = sansAcc($("cherche").value.trim());
+  const vus = q ? a.filter(d => q.split(/\s+/).every(m => texteDossier(d).includes(m))) : a;
+  $("dl").innerHTML = vus.length ? vus.map(ligneDossier).join("")
+    : `<li style="cursor:default"><span>${q ? "Aucun dossier ne correspond à ta recherche." : "Aucun dossier pour l'instant. Tape une adresse ci-dessus."}</span></li>`;
   $("ver").textContent = "Version " + APP_VERSION + " · " + a.length + " dossier(s) enregistré(s) sur ce téléphone, sans compte.";
 }
 $("preview").addEventListener("input", e => {
@@ -92,6 +94,32 @@ $("preview").addEventListener("input", e => {
   const n = lesCases().map(c => c.t); n[+i] = e.target.value;
   try { localStorage.setItem("plu-cases-v1", JSON.stringify(n)); } catch (err) {}
 });
+function texteDossier(d) { return sansAcc([d.client, d.lotis, d.adresse, d.titre, d.lot && "lot " + d.lot, d.sec, d.num, d.parcelle && d.parcelle.section + " " + d.parcelle.numero, d.zone?.libelle, d.colle].filter(Boolean).join(" ")); }
+function ligneDossier(d) {
+  return `<li data-id="${esc(d.id)}"><span>${d.client ? `<b>${esc(d.client)}</b><br>` : ""}${d.lotis ? `<span class="lt">${esc(d.lotis)}${d.lot ? " · lot " + esc(d.lot) : ""}</span><br>` : ""}<span class="z">${esc(d.zone?.libelle || "")}</span>${esc(d.client || d.lotis ? d.adresse + (d.parcelle ? " · " + d.parcelle.section + " " + d.parcelle.numero : "") : d.titre)}</span><small>${esc(d.date)}</small></li>`;
+}
+/* dossiers déjà faits au même endroit, sur le même lotissement ou pour le même client */
+function memes(info, sauf) {
+  const ad = sansAcc(info.adresse || "").replace(/[^a-z0-9]+/g, " ").trim(), lo = sansAcc(info.lotis || "").trim(), cl = sansAcc(info.client || "").trim();
+  const sec = (info.sec || "").toUpperCase(), num = (info.num || "").replace(/^0+/, "");
+  return load().filter(d => d.id !== sauf).map(d => {
+    const why = [];
+    const pa = d.parcelle ? { s: d.parcelle.section, n: String(d.parcelle.numero).replace(/^0+/, "") } : { s: (d.sec || "").toUpperCase(), n: (d.num || "").replace(/^0+/, "") };
+    if (sec && num && pa.s === sec && pa.n === num && (!info.insee || !d.insee || d.insee === info.insee)) why.push("même parcelle");
+    const dad = sansAcc(d.adresse || "").replace(/[^a-z0-9]+/g, " ").trim();
+    if (ad.length > 6 && dad && (dad === ad || dad.startsWith(ad) || ad.startsWith(dad))) why.push("même adresse");
+    if (lo.length > 2 && d.lotis && sansAcc(d.lotis).includes(lo)) why.push("même lotissement");
+    if (cl.length > 2 && d.client && sansAcc(d.client).includes(cl)) why.push("même client");
+    return why.length ? { d, why } : null;
+  }).filter(Boolean);
+}
+function majDeja() {
+  const m = memes({ adresse: $("adr").value, lotis: $("lotis").value, client: $("client").value, sec: $("sec").value, num: $("num").value });
+  $("deja").hidden = !m.length;
+  $("deja").innerHTML = m.length ? `<b>Déjà fait :</b>` + m.slice(0, 4).map(x => `<a href="#d=${esc(x.d.id)}">${esc(x.d.client || x.d.lotis || x.d.titre)} <small>(${esc(x.why.join(", "))}, le ${esc(x.d.date)})</small></a>`).join("") : "";
+}
+["adr", "lotis", "client", "sec", "num"].forEach(id => $(id).addEventListener("input", majDeja));
+$("cherche").addEventListener("input", renderList);
 $("dl").addEventListener("click", e => { const li = e.target.closest("li[data-id]"); if (li) location.hash = "d=" + li.dataset.id; });
 
 /* ---------- navigation ---------- */
@@ -112,13 +140,15 @@ function analyser(t) {
   if (!m) m = txt.match(/\b(0?[A-Z]{1,2})\s*n[°º]\s*(\d{1,4})\b/);
   if (m) { r.sec = m[1].toUpperCase(); r.num = m[2]; }
   const voie = txt.match(/\b(\d{1,4}\s*(?:bis|ter)?\s*,?\s*(?:rue|avenue|av\.|all[ée]e|chemin|impasse|route|boulevard|bd|place|square|quai|cours|r[ée]sidence|clos|hameau|lieu[- ]dit|lotissement)\b[^\n,;]{2,60})/i)
-    || txt.match(/\b((?:rue|avenue|all[ée]e|chemin|impasse|route|lieu[- ]dit|hameau|lotissement)\s+[^\n,;]{2,60})/i);
+    || txt.match(/\b((?:rue|avenue|all[ée]e|chemin|impasse|route|lieu[- ]dit|hameau)\s+[^\n,;]{2,60})/i);
   const cp = txt.match(/\b(\d{5})\s+([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’ -]{1,40})/);
   const com = txt.match(/commune\s+(?:de|d['’])\s*([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’-]+(?:[ -][A-Za-zÀ-ÿ'’-]+){0,4})/i);
   let ville = cp ? cp[1] + " " + cp[2].trim() : (com ? com[1].trim() : "");
   let adr = voie ? voie[1].replace(/\s+/g, " ").trim() : "";
   if (adr && ville && !adr.includes(ville)) adr += ", " + ville; else if (!adr) adr = ville;
   if (adr) r.adr = adr;
+  const lz = txt.match(/lotissement\s*(?:[:«"]\s*)?((?:(?:les|le|la|l['’]|de|du|des)\s*)?[A-ZÀ-Ý][^\n,;()«»"]{1,45})/i);
+  if (lz) r.lotis = lz[1].replace(/\s+[-–].*$/, "").trim();
   const lot = txt.match(/\blot\s*(?:n[°º]\s*)?(\d+[A-Z]?)\b/i); if (lot) r.lot = lot[1];
   const surf = txt.match(/(\d[\d .]*(?:,\d+)?)\s*m(?:²|2|\?|³)(?![a-z0-9])/i); if (surf) r.surf = surf[1].replace(/\s/g, "");
   return r;
@@ -140,8 +170,10 @@ function appliquerColle() {
   const r = analyser($("colle").value), bits = [];
   if (r.adr) { $("adr").value = r.adr; chosen = null; bits.push("adresse"); }
   if (r.sec) { $("sec").value = r.sec; $("num").value = r.num; bits.push("parcelle " + r.sec + " " + r.num); }
+  if (r.lotis && !$("lotis").value.trim()) { $("lotis").value = r.lotis; bits.push("lotissement " + r.lotis); }
   if (r.lot) bits.push("lot " + r.lot);
   if (r.surf) bits.push(r.surf + " m²");
+  majDeja();
   $("trouve").hidden = !$("colle").value.trim() && !caps.length;
   $("trouve").textContent = bits.length ? "Trouvé : " + bits.join(" · ") + ". Vérifie ci-dessous puis appuie sur Créer le dossier." : "Je n'ai rien reconnu : tape l'adresse ci-dessous.";
 }
@@ -244,9 +276,11 @@ $("f").addEventListener("submit", async e => {
     if (!f) throw new Error("Adresse introuvable. Essaie avec le nom de la commune.");
     const d = { id: Date.now().toString(36), titre: f.properties.label, adresse: f.properties.label, insee: f.properties.citycode,
       pt: f.geometry.coordinates, sec, num, date: new Date().toLocaleDateString("fr-FR"), cases: {}, steps: [],
-      colle: $("colle").value.trim(), lot: analyser($("colle").value).lot || "", caps: caps.slice() };
+      colle: $("colle").value.trim(), lot: analyser($("colle").value).lot || "", caps: caps.slice(),
+      client: $("client").value.trim(), lotis: $("lotis").value.trim() };
+    if (d.client || d.lotis) d.titre = [d.client, d.lotis].filter(Boolean).join(" · ") + " — " + d.adresse;
     saveD(d); location.hash = "d=" + d.id;
-    $("adr").value = ""; $("sec").value = ""; $("num").value = ""; chosen = null; viderColle();
+    $("adr").value = ""; $("sec").value = ""; $("num").value = ""; $("client").value = ""; $("lotis").value = ""; $("deja").hidden = true; chosen = null; viderColle();
     remplir(d);
   } catch (err) { alertErr(err.message || "Recherche impossible. Vérifie la connexion."); }
   $("go").disabled = false; $("go").textContent = "Créer le dossier";
@@ -269,7 +303,7 @@ async function remplir(d) {
       const pr = p.properties;
       d.parcelle = { section: pr.section, numero: pr.numero, surface: pr.contenance, idu: pr.idu };
       d.pt = centroid(p.geometry);
-      d.titre = d.adresse + " · " + pr.section + " " + pr.numero;
+      d.titre = (d.client || d.lotis ? [d.client, d.lotis].filter(Boolean).join(" · ") + " — " : "") + d.adresse + " · " + pr.section + " " + pr.numero;
       stepSet(d, s, `Parcelle : section ${pr.section} n° ${pr.numero}` + (pr.contenance ? ` · ${pr.contenance} m²` : ""), "ok");
     } else stepSet(d, s, "Parcelle non trouvée à ce point (on continue avec l'adresse)", "ko");
   } catch (e) { stepSet(d, s, "Cadastre injoignable (on continue avec l'adresse)", "ko"); }
@@ -477,6 +511,9 @@ function renderDos(d) {
   const z = d.zone;
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
+  $("sum").insertAdjacentHTML("beforeend", `<div class="row2 meta"><div><label>Client</label><input data-m="client" value="${esc(d.client)}" placeholder="Nom du client"></div><div><label>Lotissement ou terrain</label><input data-m="lotis" value="${esc(d.lotis)}" placeholder="Nom"></div></div>`);
+  const mm = memes({ adresse: d.adresse, lotis: d.lotis, client: d.client, sec: d.parcelle?.section || d.sec, num: d.parcelle ? String(d.parcelle.numero) : d.num, insee: d.insee }, d.id);
+  if (mm.length) $("sum").insertAdjacentHTML("beforeend", `<div class="deja"><b>Autres dossiers liés :</b>${mm.slice(0, 4).map(x => `<a href="#d=${esc(x.d.id)}">${esc(x.d.client || x.d.lotis || x.d.titre)} <small>(${esc(x.why.join(", "))}, le ${esc(x.d.date)})</small></a>`).join("")}</div>`);
   const pdfz = safeUrl(d.pdf);
   if (pdfz && d.zonePages) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Pages ${d.zonePages.de} à ${d.zonePages.a} du règlement (${d.zonePages.total} pages en tout)</span><button class="go" type="button" id="zonebtn">Ouvrir le PLU de ma zone</button><a class="lien2" href="${esc(pdfz)}" target="_blank" rel="noopener">ou le règlement complet</a><p class="zerr"></p></div>`);
   else if (pdfz) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><a class="go" href="${esc(pdfz)}" target="_blank" rel="noopener">Ouvrir le règlement du PLU</a></div>`);
@@ -497,6 +534,13 @@ function renderDos(d) {
   $("pdf").hidden = !pdf; if (pdf) $("pdf").href = pdf;
   $("pdfpick").hidden = false;
 }
+$("sum").addEventListener("input", e => {
+  const k = e.target.dataset.m; if (!k) return;
+  const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (!d) return;
+  d[k] = e.target.value.trim();
+  d.titre = (d.client || d.lotis ? [d.client, d.lotis].filter(Boolean).join(" · ") + " — " : "") + d.adresse + (d.parcelle ? " · " + d.parcelle.section + " " + d.parcelle.numero : "");
+  saveD(d);
+});
 $("sum").addEventListener("click", e => {
   if (e.target.id !== "zonebtn") return;
   const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (d) ouvrirZone(d, e.target);

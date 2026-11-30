@@ -90,3 +90,11 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .syn{margin:8px 0 0;font-size:15px;line-height:1.45}
 .plu .cit{margin:0 0 8px;color:var(--ink);font:14px/1.55 "Source Serif 4",Georgia,serif;border-left:3px solid var(--gold);padding-left:10px}
 .plu .cit:last-child{margin-bottom:0}
+#cherche{margin:0 0 10px;border-color:var(--gold)}
+.dossiers b{font-size:16px}
+.dossiers .lt{color:var(--q);font-weight:600;font-size:14px}
+.deja{background:var(--wbg);border:1.5px solid var(--gold);border-radius:10px;padding:10px 12px;display:grid;gap:6px;font-size:14px;margin-top:10px}
+.deja a{color:var(--q);font-weight:600}
+.deja small{color:var(--mut);font-weight:400}
+.meta{margin-top:12px}
+.meta input{padding:9px 10px;font-size:15px}
