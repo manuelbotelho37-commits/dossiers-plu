@@ -621,14 +621,22 @@ const SECTIONS = {
 };
 const DEBUT_TITRE = /^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)?(lucarnes|implantation|hauteur|emprise|toitures?|couvertures?|aspect|clotures?|menuiseries?|ouvertures|percements|facades|gestion|eaux|traitement|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|article)/;
 const BRUIT = /^(plui\b|reglement (ecrit|de zone)|schema|illustration|page \d+|\d+\s*$)/;
-function estTitre(a) { return a.length >= 6 && a.length <= 150 && DEBUT_TITRE.test(a) && !/[;,]$/.test(a); }
+// titres en capitales coupés par le PDF : « C ARACTERISTIQUES », « V OLUMETRIE »
+function recolle(a) { return a.replace(/\b([a-z]) (?=[a-z]{4,})/g, "$1"); }
+// un vrai titre commence par une majuscule ou un numéro, et n'est pas une fin de phrase (« gestion des eaux pluviales …), sous réserve … »)
+function estTitre(a, brut) {
+  if (brut !== undefined && !/^[\dA-ZÀ-Ý]/.test(brut.trim())) return false;
+  if (/(\.\.\.|…|\))/.test(a) && /[.;,]\s*$/.test(a)) return false;
+  if (/\.\s*$/.test(a) && a.split(" ").length > 8) return false;
+  return a.length >= 6 && a.length <= 150 && DEBUT_TITRE.test(a) && !/[;,]$/.test(a);
+}
 function sectionBloc(th, lignes, lib) {
   const L = sansAcc(lib).replace(/\s/g, "");
   let best = null;
   lignes.forEach((x, i) => {
     const a = sansAcc(x.l);
     const sans = a.replace(/^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)/, "");
-    if (!estTitre(a) || !SECTIONS[th].test(sans)) return;
+    if (!estTitre(a, x.l) || !SECTIONS[th].test(sans)) return;
     const sect = a.match(/(?<!hors\s)secteurs?\s+([0-9a-z ]{2,12}?)(?=\)|$|\s(?:et|ou)\b)/);
     if (sect && sect[1].replace(/\s/g, "") !== L) return;   // paragraphe d'un autre secteur
     let v = 1 + (a.includes(L) ? 3 : 0) + (/hors secteur/.test(a) ? 2 : 0) + (/^implantation|^hauteur|^emprise/.test(a) ? 1 : 0);
@@ -637,9 +645,10 @@ function sectionBloc(th, lignes, lib) {
   if (!best) return null;
   const h = lignes[best.i], corps = []; let horsMaison = false;
   for (let k = best.i + 1; k < lignes.length && corps.length < 60; k++) {
-    const a = sansAcc(lignes[k].l);
+    const a = recolle(sansAcc(lignes[k].l));
     if (/^\d?[a-z]{1,4}\s?\.\s?\d/.test(a) || /^(chapitre|titre)\b/.test(a)) break;
-    if (estTitre(a) && Object.values(SECTIONS).concat([/^\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d/, /^(\d+\s*[.)-]\s*)?(article|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|lucarnes|facades|menuiseries|clotures|ouvertures)/]).some(r => r.test(a))) break;
+    if (/^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+\s*[-–.]\s*)?caracteristiques\b|\b\d\s*-\s*(volumetrie|qualite|traitement|stationnement|equipements)/.test(a)) break;
+    if (estTitre(a, lignes[k].l) && Object.values(SECTIONS).concat([/^\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d/, /^(\d+\s*[.)-]\s*)?(article|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|lucarnes|facades|menuiseries|clotures|ouvertures)/]).some(r => r.test(a))) break;
     if (BRUIT.test(a)) continue;
     const sousTitre = /^\d+\s*[.)]\s*pour les/.test(a);
     if (sousTitre) horsMaison = !/autres constructions|habitation|logement|maison/.test(a);
