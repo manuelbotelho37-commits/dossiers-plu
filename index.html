@@ -12,7 +12,7 @@
 <title>Mes dossiers PLU</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Public+Sans:wght@400;600;800&family=Source+Serif+4:wght@400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <div class="app">
@@ -52,6 +52,14 @@
   <main id="v-dos" hidden>
     <div class="sum pad" id="sum"></div>
     <div class="pad">
+      <details class="complete" id="complete"><summary>Compléter le dossier et relancer la recherche</summary>
+        <textarea id="dcolle" rows="3" placeholder="Colle ici un texte, un lien d'image, ou ajoute une capture d'écran : je cherche l'adresse et la parcelle dedans."></textarea>
+        <div class="colrow"><button class="ghost" id="dpaste" type="button">Coller</button><label class="ghost file">Capture d'écran<input type="file" id="dcapfile" accept="image/*" multiple></label></div>
+        <p class="trouve" id="dtrouve" hidden></p>
+        <label for="dadr">Adresse du bien</label><input id="dadr" autocomplete="off">
+        <div class="row2"><div><label for="dsec">Section</label><input id="dsec" autocomplete="off" autocapitalize="characters"></div><div><label for="dnum">N° de parcelle</label><input id="dnum" inputmode="numeric" autocomplete="off"></div></div>
+        <button class="go" id="relancer" type="button">Relancer la recherche avec ces infos</button>
+      </details>
       <ul class="steps" id="steps"></ul>
       <ol class="list" id="cases"></ol>
       <div class="tools"><a class="ghost" id="pdf" target="_blank" rel="noopener" hidden>Ouvrir le règlement</a><label class="ghost file" id="pdfpick" hidden>Lire un règlement PDF du téléphone<input type="file" id="pdffile" accept="application/pdf"></label><button class="ghost" id="relire" type="button">Refaire la synthèse du PLU</button><button class="ghost danger" id="del" type="button">Supprimer ce dossier</button></div>
@@ -59,7 +67,7 @@
   </main>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="cases.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="cases.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

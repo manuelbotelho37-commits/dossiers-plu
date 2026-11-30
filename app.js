@@ -127,7 +127,7 @@ function route() {
   const m = location.hash.match(/^#d=([\w-]+)/);
   const d = m && getD(m[1]);
   $("v-list").hidden = !!d; $("v-dos").hidden = !d; $("back").hidden = !d;
-  if (d) renderDos(d); else renderList();
+  if (d) { renderDos(d); remplirComplete(d); } else renderList();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -139,7 +139,7 @@ function analyser(t) {
   let m = txt.match(/(?:section|cadastr[a-zà-ÿ]*|parcelles?|r[ée]f[ée]rences?\s+cadastrales?)\s*[:\-]?\s*(?:section\s*)?([A-Z]{1,2})\s*(?:n[°ºo]\.?|num[ée]ro)?\s*(\d{1,4})\b/i);
   if (!m) m = txt.match(/\b(0?[A-Z]{1,2})\s*n[°º]\s*(\d{1,4})\b/);
   if (m) { r.sec = m[1].toUpperCase(); r.num = m[2]; }
-  const voie = txt.match(/\b(\d{1,4}\s*(?:bis|ter)?\s*,?\s*(?:rue|avenue|av\.|all[ée]e|chemin|impasse|route|boulevard|bd|place|square|quai|cours|r[ée]sidence|clos|hameau|lieu[- ]dit|lotissement)\b[^\n,;]{2,60})/i)
+  const voie = txt.match(/(?<!n[°º]\s{0,2})\b(\d{1,4}\s*(?:bis|ter)?\s*,?\s*(?:rue|avenue|av\.|all[ée]e|chemin|impasse|route|boulevard|bd|place|square|quai|cours|r[ée]sidence|clos|hameau|lieu[- ]dit|lotissement)\b[^\n,;]{2,60})/i)
     || txt.match(/\b((?:rue|avenue|all[ée]e|chemin|impasse|route|lieu[- ]dit|hameau)\s+[^\n,;]{2,60})/i);
   const cp = txt.match(/\b(\d{5})\s+([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’ -]{1,40})/);
   const com = txt.match(/commune\s+(?:de|d['’])\s*([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’-]+(?:[ -][A-Za-zÀ-ÿ'’-]+){0,4})/i);
@@ -584,6 +584,78 @@ function renderDos(d) {
   $("pdf").hidden = !pdf; if (pdf) $("pdf").href = pdf;
   $("pdfpick").hidden = false;
 }
+/* ---------- compléter un dossier existant ---------- */
+const dosCourant = () => { const m = location.hash.match(/^#d=([\w-]+)/); return m && getD(m[1]); };
+function remplirComplete(d) {
+  $("dcolle").value = ""; $("dtrouve").hidden = true;
+  $("dadr").value = d.adresse || ""; $("dsec").value = d.parcelle?.section || d.sec || ""; $("dnum").value = d.parcelle ? String(d.parcelle.numero).replace(/^0+/, "") : d.num || "";
+}
+function analyserDos() {
+  const r = analyser($("dcolle").value), bits = [];
+  if (r.adr) { $("dadr").value = r.adr; bits.push("adresse"); }
+  if (r.sec) { $("dsec").value = r.sec; $("dnum").value = r.num; bits.push("parcelle " + r.sec + " " + r.num); }
+  if (r.lot) bits.push("lot " + r.lot);
+  $("dtrouve").hidden = false;
+  $("dtrouve").textContent = bits.length ? "Trouvé : " + bits.join(" · ") + ". Vérifie puis appuie sur Relancer la recherche." : "Rien de nouveau reconnu. Tu peux corriger l'adresse ou la parcelle à la main.";
+}
+async function captureDos(blob) {
+  const d = dosCourant(); if (!d) return;
+  let url; try { url = await reduire(blob); } catch (e) { return; }
+  d.caps = d.caps || []; d.caps.push(url); saveD(d); renderDos(d);
+  $("dtrouve").hidden = false; $("dtrouve").textContent = "Je lis la capture d'écran… (quelques secondes)";
+  try {
+    await chargerTess();
+    const t = ((await Tesseract.recognize(url, "fra")).data.text || "").trim();
+    if (t) $("dcolle").value = ($("dcolle").value.trim() ? $("dcolle").value.trim() + "\n\n" : "") + t;
+    analyserDos();
+  } catch (e) { $("dtrouve").textContent = "Image ajoutée au dossier. Je n'ai pas pu lire son texte."; }
+}
+$("dcapfile").addEventListener("change", async e => { for (const f of [...e.target.files]) await captureDos(f); e.target.value = ""; });
+$("dcolle").addEventListener("paste", e => {
+  const imgs = [...(e.clipboardData && e.clipboardData.items || [])].filter(x => x.type.startsWith("image/"));
+  if (imgs.length) { e.preventDefault(); imgs.forEach(x => captureDos(x.getAsFile())); }
+});
+$("dcolle").addEventListener("input", () => {
+  const liens = $("dcolle").value.match(/https?:\/\/\S+\.(?:jpe?g|png|webp|gif|avif)(?:\?\S*)?/gi) || [];
+  if (liens.length) {
+    const d = dosCourant(); let t = $("dcolle").value;
+    if (d) { d.caps = d.caps || []; liens.forEach(l => { t = t.replace(l, ""); if (!d.caps.includes(l)) d.caps.push(l); }); saveD(d); renderDos(d); }
+    $("dcolle").value = t.trim();
+  }
+  analyserDos();
+});
+$("dpaste").addEventListener("click", async () => {
+  try {
+    if (navigator.clipboard.read) {
+      let image = false;
+      for (const it of await navigator.clipboard.read()) { const ty = it.types.find(x => x.startsWith("image/")); if (ty) { image = true; await captureDos(await it.getType(ty)); } }
+      if (image) return;
+    }
+  } catch (e) {}
+  try { const t = await navigator.clipboard.readText(); if (t) { $("dcolle").value = ($("dcolle").value.trim() ? $("dcolle").value.trim() + "\n\n" : "") + t; $("dcolle").dispatchEvent(new Event("input")); return; } } catch (e) {}
+  $("dcolle").focus();
+});
+$("relancer").addEventListener("click", async () => {
+  const d = dosCourant(); if (!d) return;
+  const b = $("relancer"); b.disabled = true; b.textContent = "Recherche…";
+  try {
+    const q = $("dadr").value.trim();
+    if (q && q !== d.adresse) {
+      const f = (await geocode(q, 1))[0];
+      if (!f) throw new Error("Adresse introuvable");
+      d.adresse = f.properties.label; d.insee = f.properties.citycode; d.pt = f.geometry.coordinates;
+    }
+    d.sec = $("dsec").value.trim().toUpperCase(); d.num = $("dnum").value.trim();
+    const t = $("dcolle").value.trim(); if (t) d.colle = (d.colle ? d.colle + "\n\n" : "") + t;
+    const lot = analyser(t).lot; if (lot) d.lot = lot;
+    ["parcelle", "zone", "zones", "zonePages", "doc", "pdf", "abf", "risques"].forEach(k => delete d[k]);
+    Object.keys(d.cases || {}).forEach(k => { const c = d.cases[k]; if (!c.edit && !c.mine) delete d.cases[k]; else { delete c.cites; delete c.syn; } });
+    d.titre = (d.client || d.lotis ? [d.client, d.lotis].filter(Boolean).join(" · ") + " — " : "") + d.adresse;
+    saveD(d); $("complete").open = false; window.scrollTo(0, 0);
+    await remplir(d); remplirComplete(d);
+  } catch (e) { $("dtrouve").hidden = false; $("dtrouve").textContent = (e.message || "Recherche impossible") + ". Vérifie l'adresse."; }
+  b.disabled = false; b.textContent = "Relancer la recherche avec ces infos";
+});
 $("sum").addEventListener("input", e => {
   const k = e.target.dataset.m; if (!k) return;
   const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (!d) return;
