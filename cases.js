@@ -17,6 +17,9 @@ const CASES = [
   { k: "clo",  t: "Clôtures",                             mots: ["clôture", "clôtures", "mur bahut", "haie"], art: 11 },
   { k: "sta",  t: "Stationnement",                        mots: ["stationnement", "places"], art: 12 },
   { k: "vert", t: "Espaces verts",                        mots: ["espaces verts", "plantation", "arbre", "pleine terre", "espaces libres"], art: 13 },
+  { k: "pluv", t: "Eaux pluviales",                       mots: ["eaux pluviales", "pluviales", "pluvial", "infiltration", "ruissellement", "récupération des eaux"], art: 4 },
+  { k: "ann",  t: "Annexes et abris de jardin",           mots: ["annexe", "annexes", "abri de jardin", "abris"], art: 7 },
+  { k: "sol",  t: "Panneaux solaires",                    mots: ["panneaux", "photovoltaïque", "solaires", "capteurs"], art: 11 },
   { k: "abf",  t: "ABF (monument historique)",            auto: "abf" },
   { k: "risq", t: "Risques",                              auto: "risques" }
 ];
