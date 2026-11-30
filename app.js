@@ -517,7 +517,7 @@ function extraire(d, pages) {
   if (!parent) return 0;
   const P = parent.replace(/[^\w]/g, "");
   const Z = "(?:zones?|Zones?|ZONES?)\\s+";
-  const reArt = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*\\d`, "i");
+  const reArt = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*\\d|\\b${P}\\s*[-–]\\s*article\\s*\\d`, "i");
   // 1) en-têtes de chapitre ou bandeau « Zone A » en haut des pages de la zone
   const NOMS = `(?:${[...new Set([lib.replace(/[^\w]/g, ""), P])].join("|")})`;
   const reTitre = new RegExp(`(dispositions\\s+applicables|r[eè]glement\\s+(de\\s+la|des|de)|chapitre|titre|caract[eè]re)[^\\n]{0,60}${Z}${NOMS}(?![-\\w])`, "i");
@@ -529,7 +529,16 @@ function extraire(d, pages) {
   let hits = amas(tete);
   if (hits.length < 2) hits = amas(arts);
   if (hits.length < 2) { const reZ = new RegExp(`${Z}${P}\\b`); hits = amas(pages.map((t, i) => reZ.test(t) ? i : -1).filter(i => i >= 0)); }
-  const lo = hits.length ? hits[0] : 0, hi = hits.length ? Math.min(hits[hits.length - 1], lo + 60) : pages.length - 1;
+  const lo = hits.length ? hits[0] : 0;
+  let hi = hits.length ? Math.min(hits[hits.length - 1], lo + 60) : pages.length - 1;
+  // le chapitre continue jusqu'au début du chapitre d'une AUTRE zone (« ZONE AU », « Dispositions applicables à la zone 1AUe »)
+  if (hits.length) {
+    const memes = new Set([lib, P].map(z => z.toLowerCase().replace(/[^\w]/g, "")));
+    const autreZone = t => { const m = [...t.slice(0, 1200).matchAll(/(?:^|\n)\s*ZONES?\s+([0-9]*[A-Z]{1,4}[a-z]{0,4})\s*(?:\n|$)|dispositions applicables (?:a|à|aux) (?:la |les )?zones?\s+([0-9]*[A-Z]{1,4}[a-z]{0,4})\b/gi)];
+      return m.some(x => { const z = (x[1] || x[2] || "").toLowerCase(); return z && !memes.has(z); }); };
+    let k = lo + 1; while (k < pages.length && k <= lo + 60 && !autreZone(pages[k])) k++;
+    hi = Math.max(hi, k - 1);
+  }
   d.zonePages = hits.length ? { de: lo + 1, a: hi + 1, total: pages.length } : null;
   const reLib = lib !== parent ? new RegExp(`\\b${lib.replace(/[^\w]/g, "")}\\b`) : null;
   const phrases = [];
