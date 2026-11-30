@@ -97,6 +97,40 @@ function route() {
 window.addEventListener("hashchange", route);
 $("back").addEventListener("click", () => { location.hash = ""; });
 
+/* ---------- case « Coller » : plan de vente / lotissement ---------- */
+function analyser(t) {
+  const r = {}; const txt = (t || "").replace(/\u00a0/g, " ");
+  let m = txt.match(/(?:section|cadastr[a-zà-ÿ]*|parcelles?|r[ée]f[ée]rences?\s+cadastrales?)\s*[:\-]?\s*(?:section\s*)?([A-Z]{1,2})\s*(?:n[°ºo]\.?|num[ée]ro)?\s*(\d{1,4})\b/i);
+  if (!m) m = txt.match(/\b(0?[A-Z]{1,2})\s*n[°º]\s*(\d{1,4})\b/);
+  if (m) { r.sec = m[1].toUpperCase(); r.num = m[2]; }
+  const voie = txt.match(/\b(\d{1,4}\s*(?:bis|ter)?\s*,?\s*(?:rue|avenue|av\.|all[ée]e|chemin|impasse|route|boulevard|bd|place|square|quai|cours|r[ée]sidence|clos|hameau|lieu[- ]dit|lotissement)\b[^\n,;]{2,60})/i)
+    || txt.match(/\b((?:rue|avenue|all[ée]e|chemin|impasse|route|lieu[- ]dit|hameau|lotissement)\s+[^\n,;]{2,60})/i);
+  const cp = txt.match(/\b(\d{5})\s+([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’ -]{1,40})/);
+  const com = txt.match(/commune\s+(?:de|d['’])\s*([A-ZÀ-Ÿ][A-Za-zÀ-ÿ'’-]+(?:[ -][A-Za-zÀ-ÿ'’-]+){0,4})/i);
+  let ville = cp ? cp[1] + " " + cp[2].trim() : (com ? com[1].trim() : "");
+  let adr = voie ? voie[1].replace(/\s+/g, " ").trim() : "";
+  if (adr && ville && !adr.includes(ville)) adr += ", " + ville; else if (!adr) adr = ville;
+  if (adr) r.adr = adr;
+  const lot = txt.match(/\blot\s*(?:n[°º]\s*)?(\d+[A-Z]?)\b/i); if (lot) r.lot = lot[1];
+  const surf = txt.match(/(\d[\d .]*(?:,\d+)?)\s*m(?:²|2)(?![a-z0-9])/i); if (surf) r.surf = surf[1].replace(/\s/g, "");
+  return r;
+}
+function appliquerColle() {
+  const r = analyser($("colle").value), bits = [];
+  if (r.adr) { $("adr").value = r.adr; chosen = null; bits.push("adresse"); }
+  if (r.sec) { $("sec").value = r.sec; $("num").value = r.num; bits.push("parcelle " + r.sec + " " + r.num); }
+  if (r.lot) bits.push("lot " + r.lot);
+  if (r.surf) bits.push(r.surf + " m²");
+  $("trouve").hidden = !$("colle").value.trim();
+  $("trouve").textContent = bits.length ? "Trouvé : " + bits.join(" · ") + ". Vérifie ci-dessous puis appuie sur Créer le dossier." : "Je n'ai rien reconnu : tape l'adresse ci-dessous.";
+}
+$("colle").addEventListener("input", appliquerColle);
+$("paste").addEventListener("click", async () => {
+  try { const t = await navigator.clipboard.readText(); if (t) { $("colle").value = t; appliquerColle(); return; } } catch (e) {}
+  $("colle").focus();
+});
+$("effacer").addEventListener("click", () => { $("colle").value = ""; $("trouve").hidden = true; });
+
 /* ---------- création d'un dossier ---------- */
 $("f").addEventListener("submit", async e => {
   e.preventDefault(); alertErr("");
@@ -107,9 +141,10 @@ $("f").addEventListener("submit", async e => {
     const f = chosen || (await geocode(q, 1))[0];
     if (!f) throw new Error("Adresse introuvable. Essaie avec le nom de la commune.");
     const d = { id: Date.now().toString(36), titre: f.properties.label, adresse: f.properties.label, insee: f.properties.citycode,
-      pt: f.geometry.coordinates, sec, num, date: new Date().toLocaleDateString("fr-FR"), cases: {}, steps: [] };
+      pt: f.geometry.coordinates, sec, num, date: new Date().toLocaleDateString("fr-FR"), cases: {}, steps: [],
+      colle: $("colle").value.trim(), lot: analyser($("colle").value).lot || "" };
     saveD(d); location.hash = "d=" + d.id;
-    $("adr").value = ""; $("sec").value = ""; $("num").value = ""; chosen = null;
+    $("adr").value = ""; $("sec").value = ""; $("num").value = ""; chosen = null; $("colle").value = ""; $("trouve").hidden = true;
     remplir(d);
   } catch (err) { alertErr(err.message || "Recherche impossible. Vérifie la connexion."); }
   $("go").disabled = false; $("go").textContent = "Créer le dossier";
@@ -251,7 +286,8 @@ function extraire(d, pages) {
 function renderDos(d) {
   const z = d.zone;
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
-   <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
+   <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
+  if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
   $("cases").innerHTML = lesCases().filter(c => c.t).map(c => {
     const x = d.cases[c.k] || {};

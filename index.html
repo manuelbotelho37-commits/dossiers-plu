@@ -12,7 +12,7 @@
 <title>Mes dossiers PLU</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Public+Sans:wght@400;600;800&family=Source+Serif+4:wght@400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <div class="app">
@@ -21,6 +21,7 @@
   <!-- ÉCRAN LISTE -->
   <main id="v-list">
     <form id="f" class="pad">
+      <div class="field colle"><label for="colle">Coller ici le plan de vente ou de lotissement</label><textarea id="colle" rows="4" placeholder="Colle ici le texte du plan de vente, du plan de lotissement ou de l'annonce : je trouve l'adresse, la section et le n° de parcelle tout seul."></textarea><div class="colrow"><button class="ghost" id="paste" type="button">Coller</button><button class="ghost danger" id="effacer" type="button">Effacer</button></div><p class="trouve" id="trouve" hidden></p></div>
       <div class="field"><label for="adr">Adresse du bien</label><input id="adr" placeholder="ex. 12 rue de la Mairie, Notre-Dame-d'Oé" autocomplete="off"><ul id="sugg" class="sugg" hidden></ul></div>
       <div class="row2">
         <div><label for="sec">Section cadastrale</label><input id="sec" placeholder="ex. ZA" autocomplete="off" autocapitalize="characters"></div>
@@ -52,7 +53,7 @@
   </main>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="cases.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="cases.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

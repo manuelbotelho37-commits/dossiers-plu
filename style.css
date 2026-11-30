@@ -68,3 +68,8 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .nom::placeholder{color:var(--mut);font:400 15px "Public Sans",sans-serif}
 .vide{color:var(--mut);font:400 15px "Public Sans",sans-serif}
 #preview .body{min-height:44px}
+.colle textarea{resize:vertical;min-height:96px;border-color:var(--gold);background:var(--qbg)}
+.colrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.colrow button{min-height:42px}
+.trouve{margin:8px 0 0;font-size:14px;color:var(--q);font-weight:600}
+.colle-txt p{font-size:14px;color:var(--mut);background:var(--soft);border-radius:8px;padding:10px;margin:6px 0 0;white-space:normal}
