@@ -27,6 +27,17 @@ const CASES = [
 //  NOMS DES CASES affichés dans l'appli, dans l'ordre (1 à 10).
 //  Vide = case sans nom pour l'instant. Donnés par Manu.
 // ============================================================
-const NOMS_CASES = ["", "", "", "", "", "", "", "", "", ""];
+const NOMS_CASES = [
+  "Distance implantation de la maison par rapport à la voirie",
+  "Distance des limites séparatives",
+  "Hauteur de la construction",
+  "Degrés de la toiture, nature de la toiture, forme et matériaux",
+  "Écoulement des eaux de pluie",
+  "Superficie maximum de l'emprise au sol de la maison",
+  "Menuiseries matière et forme",
+  "Clôtures : hauteur et matériaux",
+  "ABF : Bâtiments de France, oui ou non",
+  "Risques : argiles (aléa fort, moyen, faible)"
+];
 
 const APP_VERSION = "1.0 · 30/11/2026";

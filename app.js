@@ -11,7 +11,7 @@ function lesCases() {
   const base = (typeof NOMS_CASES !== "undefined" ? NOMS_CASES : []);
   let perso = []; try { perso = JSON.parse(localStorage.getItem("plu-cases-v1")) || []; } catch (e) {}
   const noms = [];
-  for (let i = 0; i < Math.max(10, base.length, perso.length); i++) noms.push(perso[i] != null ? perso[i] : (base[i] || ""));
+  for (let i = 0; i < Math.max(10, base.length, perso.length); i++) noms.push(perso[i] || base[i] || "");
   return noms.map((t, i) => {
     const low = (t || "").toLowerCase();
     if (/abf|monument|historique|architecte/.test(low)) return { k: "abf", t, auto: "abf" };
