@@ -10,8 +10,13 @@ if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.clo
 function lesCases() {
   const base = (typeof NOMS_CASES !== "undefined" ? NOMS_CASES : []);
   let perso = []; try { perso = JSON.parse(localStorage.getItem("plu-cases-v1")) || []; } catch (e) {}
+  // 30/11 : la case « Degrés de la toiture, nature… » est coupée en deux (nature/matériaux puis pente)
+  const i4 = perso.findIndex(n => /degr[ée]s? de la toiture.*nature/i.test(n || ""));
+  if (perso.length && !perso.some(n => /puisard/i.test(n || ""))) { const ip = perso.findIndex(n => /eaux de pluie|pluvia/i.test(n || "")); if (ip >= 0) { perso.splice(ip + 1, 0, "Puisard : oui ou non (infiltration ou raccordement au réseau)"); try { localStorage.setItem("plu-cases-v1", JSON.stringify(perso)); } catch (e) {} } }
+  if (i4 >= 0) { perso.splice(i4, 1, "Nature de la toiture, forme et matériaux", "Degré de pente de la toiture"); try { localStorage.setItem("plu-cases-v1", JSON.stringify(perso)); } catch (e) {} }
   const noms = [];
   for (let i = 0; i < Math.max(10, base.length, perso.length); i++) noms.push(perso[i] || base[i] || "");
+  const pris = new Set();
   return noms.map((t, i) => {
     const low = (t || "").toLowerCase();
     if (/abf|monument|historique|architecte/.test(low)) return { k: "abf", t, auto: "abf" };
@@ -19,7 +24,8 @@ function lesCases() {
     const th = themeDe({ t });
     const modele = (th && CASES.find(c => c.k === th)) || CASES.find(c => !c.auto && (low.includes(c.t.toLowerCase().split(" ")[0]) || c.mots.some(m => low.includes(m))));
     const mots = [...new Set([...(modele ? modele.mots : []), ...low.split(/[^a-zà-ÿ²°]+/).filter(w => w.length > 3)])];
-    return { k: "c" + i, t, mots, art: modele ? modele.art : 0 };
+    let k = th && !pris.has(th) ? th : "c" + i; pris.add(k);   // clé stable : la case garde ses données si on en ajoute une avant
+    return { k, t, mots, art: modele ? modele.art : 0 };
   });
 }
 
@@ -571,6 +577,11 @@ function controle(sy, b, lib) {
   let ok = true;
   if (L && titre.includes(L)) l.push(`✓ Paragraphe de la zone ${lib} (page ${b.p})`);
   else l.push(`✓ Paragraphe trouvé dans les pages de la zone ${lib} (page ${b.p})`);
+  if (sy.puis) {
+    const ok2 = sy.puis.inf || sy.puis.res;
+    l.push(ok2 ? `✓ Déduit du texte du PLU : ${[sy.puis.inf && "infiltration à la parcelle", sy.puis.res && "raccordement au réseau"].filter(Boolean).join(" et ")} ${sy.puis.inf && sy.puis.res ? "sont cités" : "est cité"}` : "✗ Ni infiltration ni réseau trouvés dans ce paragraphe : à relire");
+    return { ok: ok2 && !(sy.puis.inf && sy.puis.res && !sy.puis.priorite), l };
+  }
   const chiffres = (sy.v.match(/R\+\d+(\+\w+)?|\d+(?:[.,]\d+)?/gi) || []).map(x => sansAcc(x).replace(/\s/g, ""));
   if (chiffres.length) {
     const manque = chiffres.filter(x => !tout.includes(x) && !tout.includes(x.replace(",", ".")));
@@ -591,12 +602,14 @@ const SECTIONS = {
   lim: /limites? separatives?/,
   haut: /hauteur/,
   emp: /emprise au sol/,
-  toit: /toiture|couverture/,
+  toit: /^(toitures?|couvertures?)\b|aspect des toitures/,
+  pente: /^(toitures?|couvertures?)\b|aspect des toitures|pentes? de(s)? toitures?/,
   clo: /cloture/,
   men: /menuiserie|ouvertures|percements|aspect des facades|facades/,
-  pluv: /eaux pluviales|gestion des eaux|eaux de pluie/
+  pluv: /eaux pluviales|gestion des eaux|eaux de pluie/,
+  puis: /eaux pluviales|gestion des eaux|eaux de pluie/
 };
-const DEBUT_TITRE = /^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*)?(implantation|hauteur|emprise|toitures?|couvertures?|aspect|clotures?|menuiseries?|ouvertures|percements|facades|gestion|eaux|traitement|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|article)/;
+const DEBUT_TITRE = /^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)?(lucarnes|implantation|hauteur|emprise|toitures?|couvertures?|aspect|clotures?|menuiseries?|ouvertures|percements|facades|gestion|eaux|traitement|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|article)/;
 const BRUIT = /^(plui\b|reglement (ecrit|de zone)|schema|illustration|page \d+|\d+\s*$)/;
 function estTitre(a) { return a.length >= 6 && a.length <= 150 && DEBUT_TITRE.test(a) && !/[;,]$/.test(a); }
 function sectionBloc(th, lignes, lib) {
@@ -604,23 +617,26 @@ function sectionBloc(th, lignes, lib) {
   let best = null;
   lignes.forEach((x, i) => {
     const a = sansAcc(x.l);
-    if (!estTitre(a) || !SECTIONS[th].test(a)) return;
+    const sans = a.replace(/^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)/, "");
+    if (!estTitre(a) || !SECTIONS[th].test(sans)) return;
     const sect = a.match(/(?<!hors\s)secteurs?\s+([0-9a-z ]{2,12}?)(?=\)|$|\s(?:et|ou)\b)/);
     if (sect && sect[1].replace(/\s/g, "") !== L) return;   // paragraphe d'un autre secteur
     let v = 1 + (a.includes(L) ? 3 : 0) + (/hors secteur/.test(a) ? 2 : 0) + (/^implantation|^hauteur|^emprise/.test(a) ? 1 : 0);
     if (!best || v > best.v) best = { i, v };
   });
   if (!best) return null;
-  const h = lignes[best.i], corps = [];
+  const h = lignes[best.i], corps = []; let horsMaison = false;
   for (let k = best.i + 1; k < lignes.length && corps.length < 60; k++) {
     const a = sansAcc(lignes[k].l);
     if (/^\d?[a-z]{1,4}\s?\.\s?\d/.test(a) || /^(chapitre|titre)\b/.test(a)) break;
-    if (estTitre(a) && Object.values(SECTIONS).concat([/^\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d/, /^(article|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques)/]).some(r => r.test(a))) break;
+    if (estTitre(a) && Object.values(SECTIONS).concat([/^\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d/, /^(\d+\s*[.)-]\s*)?(article|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|lucarnes|facades|menuiseries|clotures|ouvertures)/]).some(r => r.test(a))) break;
     if (BRUIT.test(a)) continue;
-    corps.push(lignes[k]);
+    const sousTitre = /^\d+\s*[.)]\s*pour les/.test(a);
+    if (sousTitre) horsMaison = !/autres constructions|habitation|logement|maison/.test(a);
+    corps.push({ ...lignes[k], hors: horsMaison || sousTitre });
   }
   if (!corps.length) return null;
-  const texte = corps.map(x => x.l).join(" ").replace(/\s+/g, " ");
+  const texte = corps.filter(x => !x.hors).map(x => x.l).join(" ").replace(/\s+/g, " ");   // la synthèse ignore « 1. Pour les constructions à destination d'équipements… »
   const phrases = texte.split(/\s\d?[A-Z]{1,3}\s?[A-Z]?\s?\.\s?\d+\s+|(?<=[.;:])\s+(?=[A-ZÀ-Ýa-zà-ÿ•▪●-])|\s*[•▪●]\s*|\s+[-–]\s+(?=[a-zà-ÿA-Z])/).map(s => s.trim()).filter(s => s.length > 8);
   const morceaux = [];   // texte du PLU découpé par page
   corps.forEach(x => { const m = morceaux[morceaux.length - 1]; if (m && m.p === x.p) m.t += " " + x.l; else morceaux.push({ p: x.p, t: x.l }); });
@@ -634,7 +650,25 @@ function nombre(m) {
   const u = n[3].replace(/^metres?$/, "m").replace(/^degres?$/, "°").replace(/^m2$/, "m²");
   return (n[1] ? n[1] + " à " : "") + n[2].replace(/\s/g, "") + (/^[°%]$/.test(u) ? "" : " ") + u;
 }
+/* puisard : la réponse est déduite des mots du PLU (infiltration à la parcelle ou raccordement au réseau) */
+function synthesePuisard(phrases) {
+  const ph = phrases.filter(s => /pluvia|infiltr|puisard|puits|raccord|reseau|parcelle|ruissel/.test(sansAcc(s)));
+  const a = sansAcc(ph.join(" "));
+  const inf = /infiltr|puisard|puits d.infiltration|tranchee|noue|(gerees?|traitees?|conservees?) (sur|a) la parcelle|sur le terrain/.test(a);
+  const res = /raccord|rejet[^.]{0,40}reseau|reseau (public|collectif|pluvial|d.eaux pluviales)/.test(a);
+  const priorite = /(prioritairement|en priorite|doivent etre|obligatoirement)[^.]{0,80}(infiltr|parcelle|terrain)/.test(a) || /(en cas d.impossibilite|a defaut|si[^.]{0,60}impossible|sauf impossibilite)[^.]{0,120}(raccord|reseau|rejet)/.test(a) || /(raccord|reseau|rejet)[^.]{0,120}(en cas d.impossibilite|a defaut|si[^.]{0,60}impossible|sauf impossibilite)/.test(a);
+  let v;
+  if (inf && res && priorite) v = "Oui en principe : infiltration à la parcelle (puisard ou équivalent) ; réseau seulement si l'infiltration est impossible";
+  else if (inf && !res) v = "Oui : infiltration à la parcelle (puisard ou équivalent)";
+  else if (res && !inf) v = "Non : raccordement au réseau d'eaux pluviales";
+  else if (inf && res) v = "Infiltration et réseau cités : lis le texte pour savoir lequel s'applique";
+  else v = "Pas indiqué clairement dans ce paragraphe : lis le texte";
+  return { v, lignes: [], puis: { inf, res, priorite } };
+}
 function syntheseBloc(th, phrases, lib) {
+  if (th === "puis") return synthesePuisard(phrases);
+  if (th === "pente") phrases = phrases.filter(s => /pente|°|degre|pans?\b|terrasse/.test(sansAcc(s)));
+  if (th === "toit") phrases = phrases.filter(s => /materiau|ardoise|tuile|zinc|bac acier|couverture|teinte|pans?\b|forme|vegetalis|terrasse/.test(sansAcc(s)));
   const L = sansAcc(lib || "").replace(/\s/g, "").replace(/[.*+?^${}()|[\]\\]/g, "");
   const autreSecteur = s => { if (!L) return false; const a = sansAcc(s); const m = a.match(new RegExp(L + "\\s?([a-z]{1,4})\\b")); return !!(m && m[1] && !/hors\s+(le\s+)?secteur/.test(a)); };
   const verbe = /\b(est|sont|doi(t|vent)|peu(t|vent)|pourr(a|ont)|ser(a|ont)|devr(a|ont)|ne |limitee?s? a|autorisee?s?|interdite?s?|imposee?s?|fixee?s?|comprise?s? entre|implantee?s?)\b/;
@@ -651,6 +685,7 @@ function syntheseBloc(th, phrases, lib) {
   let v = "";
   if (th === "voie" && /alignement/.test(G) && /retrait|recul/.test(G)) v = nGen ? `À l'alignement ou en retrait de ${nGen} minimum` : "À l'alignement ou en retrait (pas de distance imposée)";
   else if (th === "lim" && /(sur|en) limites?|sur (la|les|une) limite/.test(G)) v = nGen ? `En limite ou à ${nGen} minimum` : "En limite ou en retrait";
+  else if (th === "toit" && gen.some(x => /materiau|ardoise|tuile/.test(sansAcc(x)))) { const g = gen.find(x => /materiau|ardoise|tuile/.test(sansAcc(x))).replace(/[\s,;:]+$/, ""); v = g.length > 160 ? g.slice(0, 157) + "…" : g; }
   else if (gen.some(x => /\br\s*\+\s*\d/i.test(x))) { const s = gen.find(x => /\br\s*\+\s*\d/i.test(x)); v = s.match(/\bR\s*\+\s*\d+(?:\s*\+\s*(?:combles?|attique)(?:\s+am[ée]nag[ée]e?s)?)?/i)[0].replace(/\s+/g, "").replace(/^r/, "R") + " maximum"; const m = nGen && gen.find(x => nombre(x)); if (m) v += " · " + nombre(m) + qual(m); }
   else if (nGen) { const s = gen.find(x => nombre(x)); v = nGen + (nombre(s).includes(" à ") ? "" : qual(s)); }
   else if (gen[0]) { const g = gen[0].replace(/[\s,;:]+$/, ""); v = g.length > 160 ? g.slice(0, 157) + "…" : g; }
@@ -668,7 +703,8 @@ const THEMES = {
   voie: /retrait|recul|alignement|voie|emprise publique/,
   lim: /limite|separative|h\s*\/\s*2|distance|retrait|recul/,
   haut: /hauteur|egout|faitage|acrotere|r\s*\+\s*\d/,
-  toit: /pente|toiture|°|degre|ardoise|tuile|couverture|versant|toit/,
+  toit: /toiture|ardoise|tuile|couverture|materiau|zinc|toit/,
+  pente: /pente|°|degre|versant|pans?\b/,
   emp: /emprise au sol|coefficient d.emprise|%/,
   clo: /cloture|haie|grillage|portail|mur bahut|muret/,
   men: /menuiserie|volet|bois|pvc|alu|couleur|teinte|fenetre|baie/,
@@ -681,11 +717,13 @@ function themeDe(c) {
   if (/clôture|cloture/.test(low)) return "clo";
   if (/voirie|voie|alignement/.test(low)) return "voie";
   if (/limite|séparativ/.test(low)) return "lim";
-  if (/toit|pente/.test(low)) return "toit";
+  if (/pente|degr[ée]/.test(low) && /toit/.test(low)) return "pente";
+  if (/toit|couverture/.test(low)) return "toit";
   if (/emprise/.test(low)) return "emp";
   if (/menuiser/.test(low)) return "men";
   if (/hauteur/.test(low)) return "haut";
   if (/menuiser/.test(low)) return "men";
+  if (/puisard|puits/.test(low)) return "puis";
   if (/pluie|pluvia/.test(low)) return "pluv";
   return "";
 }
