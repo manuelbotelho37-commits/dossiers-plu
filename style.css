@@ -73,3 +73,10 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .colrow button{min-height:42px}
 .trouve{margin:8px 0 0;font-size:14px;color:var(--q);font-weight:600}
 .colle-txt p{font-size:14px;color:var(--mut);background:var(--soft);border-radius:8px;padding:10px;margin:6px 0 0;white-space:normal}
+.caps{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.caps:empty{display:none}
+.caps figure{position:relative;margin:0}
+.caps img{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1.5px solid var(--gold);display:block}
+.caps figure button{position:absolute;top:-8px;right:-8px;width:26px;height:26px;min-height:0;border-radius:50%;background:var(--black);color:var(--gold2);border:1.5px solid var(--gold);font-size:16px;line-height:1;padding:0}
+.caps.dos{margin-top:10px}
+.lien{background:none;border:0;color:var(--bad);font:600 14px "Public Sans",sans-serif;min-height:32px;padding:0;margin-top:4px;text-align:left}

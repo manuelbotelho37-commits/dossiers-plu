@@ -25,7 +25,14 @@ function lesCases() {
 /* ---------- stockage sur le téléphone ---------- */
 const LS = "plu-dossiers-v1";
 const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || []; } catch (e) { return []; } };
-const store = a => { try { localStorage.setItem(LS, JSON.stringify(a)); } catch (e) { alertErr("Mémoire du téléphone pleine ou bloquée."); } };
+const store = a => {
+  try { localStorage.setItem(LS, JSON.stringify(a)); return; } catch (e) {}
+  for (let k = a.length - 1; k > 0; k--) if (a[k].caps && a[k].caps.length) {   // mémoire pleine : on retire les captures des plus anciens dossiers
+    a[k].caps = [];
+    try { localStorage.setItem(LS, JSON.stringify(a)); alertErr("Mémoire pleine : j'ai retiré les captures des plus anciens dossiers."); return; } catch (e) {}
+  }
+  alertErr("Mémoire du téléphone pleine ou bloquée.");
+};
 const getD = id => load().find(d => d.id === id);
 const saveD = d => { const a = load(); const i = a.findIndex(x => x.id === d.id); if (i < 0) a.unshift(d); else a[i] = d; store(a); };
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
@@ -112,7 +119,7 @@ function analyser(t) {
   if (adr && ville && !adr.includes(ville)) adr += ", " + ville; else if (!adr) adr = ville;
   if (adr) r.adr = adr;
   const lot = txt.match(/\blot\s*(?:n[°º]\s*)?(\d+[A-Z]?)\b/i); if (lot) r.lot = lot[1];
-  const surf = txt.match(/(\d[\d .]*(?:,\d+)?)\s*m(?:²|2)(?![a-z0-9])/i); if (surf) r.surf = surf[1].replace(/\s/g, "");
+  const surf = txt.match(/(\d[\d .]*(?:,\d+)?)\s*m(?:²|2|\?|³)(?![a-z0-9])/i); if (surf) r.surf = surf[1].replace(/\s/g, "");
   return r;
 }
 function appliquerColle() {
@@ -121,15 +128,74 @@ function appliquerColle() {
   if (r.sec) { $("sec").value = r.sec; $("num").value = r.num; bits.push("parcelle " + r.sec + " " + r.num); }
   if (r.lot) bits.push("lot " + r.lot);
   if (r.surf) bits.push(r.surf + " m²");
-  $("trouve").hidden = !$("colle").value.trim();
+  $("trouve").hidden = !$("colle").value.trim() && !caps.length;
   $("trouve").textContent = bits.length ? "Trouvé : " + bits.join(" · ") + ". Vérifie ci-dessous puis appuie sur Créer le dossier." : "Je n'ai rien reconnu : tape l'adresse ci-dessous.";
 }
-$("colle").addEventListener("input", appliquerColle);
+/* captures d'écran : réduites, gardées dans le dossier et lues (OCR) */
+let caps = [], ocrEnCours = 0;
+function majEffacer() { $("effacer").hidden = !($("colle").value.trim() || caps.length); }
+function renderCaps() {
+  $("caps").innerHTML = caps.map((c, i) => `<figure><img src="${c}" alt="Capture ${i + 1}"><button type="button" data-x="${i}" aria-label="Enlever">×</button></figure>`).join("");
+  majEffacer();
+}
+$("caps").addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (b) { caps.splice(+b.dataset.x, 1); renderCaps(); } });
+function reduire(blob) {
+  return new Promise((ok, ko) => {
+    const img = new Image(), u = URL.createObjectURL(blob);
+    img.onload = () => {
+      const k = Math.min(1, 1400 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      ok(c.toDataURL("image/jpeg", 0.7));
+    };
+    img.onerror = () => ko(new Error("Image illisible"));
+    img.src = u;
+  });
+}
+let tessP = null;
+function chargerTess() {
+  if (window.Tesseract) return Promise.resolve();
+  return tessP || (tessP = new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+    s.onload = ok; s.onerror = () => { tessP = null; ko(new Error("Lecteur de texte injoignable")); };
+    document.head.appendChild(s);
+  }));
+}
+async function ajouterCapture(blob) {
+  let url; try { url = await reduire(blob); } catch (e) { return; }
+  caps.push(url); renderCaps();
+  ocrEnCours++; $("trouve").hidden = false; $("trouve").textContent = "Je lis la capture d'écran… (quelques secondes)";
+  try {
+    await chargerTess();
+    const r = await Tesseract.recognize(url, "fra");
+    const t = (r.data.text || "").trim();
+    if (t) $("colle").value = ($("colle").value.trim() ? $("colle").value.trim() + "\n\n" : "") + t;
+  } catch (e) { $("trouve").textContent = "Je n'ai pas pu lire la capture (connexion ?). Elle est quand même gardée dans le dossier."; ocrEnCours--; return; }
+  ocrEnCours--; if (!ocrEnCours) appliquerColle();
+}
+$("capfile").addEventListener("change", async e => { for (const f of [...e.target.files]) await ajouterCapture(f); e.target.value = ""; });
+$("colle").addEventListener("paste", e => {
+  const imgs = [...(e.clipboardData && e.clipboardData.items || [])].filter(x => x.type.startsWith("image/"));
+  if (imgs.length) { e.preventDefault(); imgs.forEach(x => ajouterCapture(x.getAsFile())); }
+});
+$("colle").addEventListener("input", () => { appliquerColle(); majEffacer(); });
 $("paste").addEventListener("click", async () => {
-  try { const t = await navigator.clipboard.readText(); if (t) { $("colle").value = t; appliquerColle(); return; } } catch (e) {}
+  try {
+    if (navigator.clipboard.read) {
+      let image = false;
+      for (const it of await navigator.clipboard.read()) {
+        const ty = it.types.find(x => x.startsWith("image/"));
+        if (ty) { image = true; await ajouterCapture(await it.getType(ty)); }
+      }
+      if (image) return;
+    }
+  } catch (e) {}
+  try { const t = await navigator.clipboard.readText(); if (t) { $("colle").value = ($("colle").value.trim() ? $("colle").value.trim() + "\n\n" : "") + t; appliquerColle(); majEffacer(); return; } } catch (e) {}
   $("colle").focus();
 });
-$("effacer").addEventListener("click", () => { $("colle").value = ""; $("trouve").hidden = true; });
+function viderColle() { $("colle").value = ""; caps = []; renderCaps(); $("trouve").hidden = true; }
+$("effacer").addEventListener("click", viderColle);
 
 /* ---------- création d'un dossier ---------- */
 $("f").addEventListener("submit", async e => {
@@ -142,9 +208,9 @@ $("f").addEventListener("submit", async e => {
     if (!f) throw new Error("Adresse introuvable. Essaie avec le nom de la commune.");
     const d = { id: Date.now().toString(36), titre: f.properties.label, adresse: f.properties.label, insee: f.properties.citycode,
       pt: f.geometry.coordinates, sec, num, date: new Date().toLocaleDateString("fr-FR"), cases: {}, steps: [],
-      colle: $("colle").value.trim(), lot: analyser($("colle").value).lot || "" };
+      colle: $("colle").value.trim(), lot: analyser($("colle").value).lot || "", caps: caps.slice() };
     saveD(d); location.hash = "d=" + d.id;
-    $("adr").value = ""; $("sec").value = ""; $("num").value = ""; chosen = null; $("colle").value = ""; $("trouve").hidden = true;
+    $("adr").value = ""; $("sec").value = ""; $("num").value = ""; chosen = null; viderColle();
     remplir(d);
   } catch (err) { alertErr(err.message || "Recherche impossible. Vérifie la connexion."); }
   $("go").disabled = false; $("go").textContent = "Créer le dossier";
@@ -287,6 +353,7 @@ function renderDos(d) {
   const z = d.zone;
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
+  if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<a href="${c}" target="_blank"><img src="${c}" alt="Capture ${i + 1}"></a>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
   $("cases").innerHTML = lesCases().filter(c => c.t).map(c => {
