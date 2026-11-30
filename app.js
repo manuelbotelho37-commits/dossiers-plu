@@ -545,6 +545,7 @@ function extraire(d, pages) {
       d.cases[c.k] = { valide: old.valide && (old.edit || old.v === sy.v), v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.lignes, st: "v",
         cites: b.morceaux.map(m => ({ ref: (m === b.morceaux[0] ? b.titre + " — " : "") + "page " + m.p, q: m.t })) };
       d.cases[c.k].ctrl = controle(sy, b, lib);
+      d.cases[c.k].cles = sy.cles || [];
       n++; return;
     }
     let ap = -1;
@@ -568,6 +569,15 @@ function extraire(d, pages) {
   return n;
 }
 
+function surligner(h, cles) {
+  (cles || []).forEach(c => {
+    const mots = esc(c).replace(/[\s•▪●]+$/, "").split(/[\s•▪●]+/).filter(Boolean);
+    if (mots.length < 3) return;
+    const re = new RegExp(mots.map(m => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s•▪●]+"));
+    h = h.replace(re, m => `<mark class="cle">${m}</mark>`);
+  });
+  return h;
+}
 function grasNombres(h) { return h.replace(/(\d+(?:[.,]\d+)?\s?(?:m²|m|mètres?|%|°|cm))(?![\w²])/g, "<b>$1</b>"); }
 /* contrôle automatique d'une case : la réponse doit se retrouver mot pour mot dans le texte de la bonne zone */
 function controle(sy, b, lib) {
@@ -663,7 +673,7 @@ function synthesePuisard(phrases) {
   else if (res && !inf) v = "Non : raccordement au réseau d'eaux pluviales";
   else if (inf && res) v = "Infiltration et réseau cités : lis le texte pour savoir lequel s'applique";
   else v = "Pas indiqué clairement dans ce paragraphe : lis le texte";
-  return { v, lignes: [], puis: { inf, res, priorite } };
+  return { v, lignes: [], puis: { inf, res, priorite }, cles: ph.filter(s => /infiltr|puisard|puits|raccord|reseau|parcelle/.test(sansAcc(s))).slice(0, 4) };
 }
 function syntheseBloc(th, phrases, lib) {
   if (th === "puis") return synthesePuisard(phrases);
@@ -694,7 +704,9 @@ function syntheseBloc(th, phrases, lib) {
   if (nCond && v && th === "voie" && !v.includes(nCond)) v += ` · cas particulier : ${nCond}`;
   const court = s => { s = s.replace(/^[\s,;:–-]+|[\s,;:]+$/g, ""); s = s.charAt(0).toUpperCase() + s.slice(1); return s.length > 220 ? s.slice(0, 217) + "…" : s; };
   const lignes = [...gen.slice(0, 3).map(court), ...cond.slice(0, 3).map(s => "Cas particulier : " + court(s).replace(/^./, c => c.toLowerCase()))];
-  return { v, lignes };
+  // phrases qui portent la règle : surlignées en vert dans le texte du PLU
+  const cles = (gen.length ? gen : cond).filter(s => NUMU.test(sansAcc(s)) || regle.test(sansAcc(s))).slice(0, 4);
+  return { v, lignes, cles };
 }
 
 /* ---------- synthèse d'une case : le chiffre d'abord, puis une phrase courte ---------- */
@@ -828,7 +840,7 @@ function renderDos(d) {
      <div class="body"><textarea class="val" data-k="${c.k}" rows="1" placeholder="À remplir" aria-label="${esc(c.t)}">${esc(x.v)}</textarea>
      ${x.ctrl ? `<ul class="ctrl">${x.ctrl.l.map(t => `<li class="${/^✓/.test(t) ? "ok" : /^✗/.test(t) ? "ko" : "av"}">${esc(t)}</li>`).join("")}</ul>` : ""}
      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ""}
-     ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => (q.ref.match(/(\d+)\s*$/) || [])[1]).filter(Boolean))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${grasNombres(esc(q.q)).replace(/\n/g, "<br>")}</p>`).join("")}</div></details>` : ""}
+     ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => (q.ref.match(/(\d+)\s*$/) || [])[1]).filter(Boolean))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${grasNombres(surligner(esc(q.q), x.cles)).replace(/\n/g, "<br>")}</p>`).join("")}</div></details>` : ""}
      ${full ? `<button type="button" class="valide ${x.valide ? "on" : ""}" data-valide="${c.k}">${x.valide ? "✓ Vérifié par toi (appuie pour annuler)" : "J'ai relu le texte du PLU : c'est bon"}</button>` : ""}
      <textarea class="mine" data-n="${c.k}" rows="1" placeholder="Ma note">${esc(x.mine)}</textarea></div></li>`;
   }).join("");
