@@ -289,7 +289,9 @@ $("f").addEventListener("submit", async e => {
 function step(d, txt, cls) { d.steps.push({ txt, cls }); saveD(d); if (location.hash === "#d=" + d.id) renderDos(d); return d.steps.length - 1; }
 function stepSet(d, i, txt, cls) { d.steps[i] = { txt, cls }; saveD(d); if (location.hash === "#d=" + d.id) renderDos(d); }
 
+let geomParcelle = null;
 async function remplir(d) {
+  geomParcelle = null;
   d.steps = [];
   step(d, "Adresse : " + d.adresse, "ok");
   // 1. Parcelle
@@ -302,13 +304,14 @@ async function remplir(d) {
     if (p) {
       const pr = p.properties;
       d.parcelle = { section: pr.section, numero: pr.numero, surface: pr.contenance, idu: pr.idu };
-      d.pt = centroid(p.geometry);
+      d.pt = centroid(p.geometry); geomParcelle = p.geometry;
       d.titre = (d.client || d.lotis ? [d.client, d.lotis].filter(Boolean).join(" · ") + " — " : "") + d.adresse + " · " + pr.section + " " + pr.numero;
       stepSet(d, s, `Parcelle : section ${pr.section} n° ${pr.numero}` + (pr.contenance ? ` · ${pr.contenance} m²` : ""), "ok");
     } else stepSet(d, s, "Parcelle non trouvée à ce point (on continue avec l'adresse)", "ko");
   } catch (e) { stepSet(d, s, "Cadastre injoignable (on continue avec l'adresse)", "ko"); }
 
   const G = geomParam({ type: "Point", coordinates: d.pt });
+  d.methode = d.parcelle ? `Zone lue sur la carte du Géoportail de l'urbanisme, au centre de la parcelle ${d.parcelle.section} ${d.parcelle.numero}` + (d.sec && d.num ? " (section et n° tapés)" : " (parcelle trouvée sous l'adresse)") : "Zone lue sur la carte du Géoportail de l'urbanisme, au point de l'adresse";
   // 2. Zone et document
   s = step(d, "Recherche de la zone du PLU…", "run");
   try {
@@ -316,6 +319,13 @@ async function remplir(d) {
     if (z) {
       d.zone = { libelle: z.libelle, libelong: z.libelong, typezone: z.typezone, urlfic: safeUrl(z.urlfic), docId: z.gpu_doc_id, partition: z.partition, datappro: z.datappro };
       stepSet(d, s, `Zone ${z.libelle}` + (z.libelong ? ` : ${z.libelong}` : ""), "ok");
+      d.zones = null;
+      if (geomParcelle) try {   // une grande parcelle peut toucher plusieurs zones
+        const rond = c => Array.isArray(c[0]) ? c.map(rond) : c.map(x => Math.round(x * 1e6) / 1e6);
+        const all = (await getJSON(`${CARTO}/gpu/zone-urba?${geomParam({ type: geomParcelle.type, coordinates: rond(geomParcelle.coordinates) })}`)).features || [];
+        const libs = [...new Set(all.map(f => f.properties.libelle).filter(Boolean))];
+        if (libs.length > 1) { d.zones = libs; step(d, `Attention : la parcelle touche plusieurs zones (${libs.join(", ")}). Vérifie sur la carte.`, "ko"); }
+      } catch (e) {}
     } else stepSet(d, s, "Aucune zone trouvée (commune au RNU ou en carte communale ?)", "ko");
   } catch (e) { stepSet(d, s, "Géoportail de l'urbanisme injoignable", "ko"); }
   try {
@@ -518,7 +528,11 @@ function alert0(btn, m) { const p = btn.parentNode.querySelector(".zerr"); if (p
 /* ---------- affichage d'un dossier ---------- */
 function renderDos(d) {
   const z = d.zone;
+  const [lon, lat] = d.pt || [];
+  const carte = lon ? `https://www.geoportail-urbanisme.gouv.fr/map/#tile=1&lon=${(+lon).toFixed(6)}&lat=${(+lat).toFixed(6)}&zoom=17` : "";
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
+   ${d.zones ? `<p class="warnz">La parcelle touche plusieurs zones : ${esc(d.zones.join(", "))}</p>` : ""}
+   ${d.methode || carte ? `<p class="meth">${esc(d.methode || "")}${carte ? ` · <a href="${carte}" target="_blank" rel="noopener">Vérifier sur la carte</a>` : ""}</p>` : ""}
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
   $("sum").insertAdjacentHTML("beforeend", `<div class="row2 meta"><div><label>Client</label><input data-m="client" value="${esc(d.client)}" placeholder="Nom du client"></div><div><label>Lotissement ou terrain</label><input data-m="lotis" value="${esc(d.lotis)}" placeholder="Nom"></div></div>`);
   const mm = memes({ adresse: d.adresse, lotis: d.lotis, client: d.client, sec: d.parcelle?.section || d.sec, num: d.parcelle ? String(d.parcelle.numero) : d.num, insee: d.insee }, d.id);
