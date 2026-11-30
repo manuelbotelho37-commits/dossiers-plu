@@ -679,8 +679,8 @@ function renderDos(d) {
   const mm = memes({ adresse: d.adresse, lotis: d.lotis, client: d.client, sec: d.parcelle?.section || d.sec, num: d.parcelle ? String(d.parcelle.numero) : d.num, insee: d.insee }, d.id);
   if (mm.length) $("sum").insertAdjacentHTML("beforeend", `<div class="deja"><b>Autres dossiers liés :</b>${mm.slice(0, 4).map(x => `<a href="#d=${esc(x.d.id)}">${esc(x.d.client || x.d.lotis || x.d.titre)} <small>(${esc(x.why.join(", "))}, le ${esc(x.d.date)})</small></a>`).join("")}</div>`);
   const pdfz = safeUrl(d.pdf);
-  if (pdfz && d.zonePages) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span class="pp">Pages ${d.zonePages.de} à ${d.zonePages.a}</span><span>sur les ${d.zonePages.total} pages du règlement</span><button class="go" type="button" id="zonebtn">Ouvrir seulement ces pages</button><a class="lien2" href="${esc(pdfz)}#page=${d.zonePages.de}" target="_blank" rel="noopener">ou le règlement complet (aller à la page ${d.zonePages.de})</a><p class="zerr"></p></div>`);
-  else if (pdfz) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Pages de la zone pas encore repérées.</span><button class="go" type="button" id="relire2">Trouver les pages de ma zone</button><a class="lien2" href="${esc(pdfz)}" target="_blank" rel="noopener">ou le règlement complet</a></div>`);
+  if (pdfz && d.zonePages) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span class="pp">Pages ${d.zonePages.de} à ${d.zonePages.a}</span><span>sur les ${d.zonePages.total} pages du règlement</span><button class="go" type="button" id="zonebtn">Ouvrir seulement ces pages</button><a class="lien2" href="${esc(pdfz)}#page=${d.zonePages.de}" target="_blank" rel="noopener">ou le règlement complet (aller à la page ${d.zonePages.de})</a><button class="ghost refaire" type="button" id="relire3">↻ Refaire la synthèse du PLU</button><p class="zerr"></p></div>`);
+  else if (pdfz) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Pages de la zone pas encore repérées.</span><button class="go" type="button" id="relire2">Trouver les pages de ma zone</button><a class="lien2" href="${esc(pdfz)}" target="_blank" rel="noopener">ou le règlement complet</a><button class="ghost refaire" type="button" id="relire3">↻ Refaire la synthèse du PLU</button></div>`);
   if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<button type="button" class="capv" data-v="${i}"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></button>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
@@ -805,6 +805,7 @@ $("sum").addEventListener("click", e => {
     const x = choixZones(d)[+zb.dataset.z]; if (!x || x.libelle === d.zone?.libelle) return;
     changerZone(d, x); return;
   }
+  if (e.target.id === "relire3") { e.target.disabled = true; e.target.textContent = "Lecture du règlement…"; $("relire").click(); return; }
   if (e.target.id === "relire2") { $("relire").click(); e.target.disabled = true; e.target.textContent = "Lecture du règlement…"; return; }
   if (e.target.id !== "zonebtn") return;
   const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (d) ouvrirZone(d, e.target);
