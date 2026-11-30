@@ -292,7 +292,7 @@ function stepSet(d, i, txt, cls) { d.steps[i] = { txt, cls }; saveD(d); if (loca
 let geomParcelle = null;
 function changerZone(d, x) {
   const { pct, ...fz } = x; d.zone = fz; d.zoneForcee = fz.libelle; d.zonePages = null; delete d.verif;
-  Object.keys(d.cases || {}).forEach(k => { const c = d.cases[k]; if (c.cites && !c.edit) { delete d.cases[k]; if (c.mine) d.cases[k] = { mine: c.mine }; } });
+  Object.keys(d.cases || {}).forEach(k => { if (k === "abf" || k === "risq") return; const c = d.cases[k]; if (c.cites && !c.edit) { delete d.cases[k]; if (c.mine) d.cases[k] = { mine: c.mine }; } });
   d.steps = (d.steps || []).filter(s => !/^(R[èe]glement|Zone |Le document coll)/.test(s.txt)); d.steps.push({ txt: "Zone choisie par toi : " + fz.libelle, cls: "ok" });
   saveD(d); renderDos(d); window.scrollTo(0, 0); lireReglement(d);
 }
@@ -394,7 +394,18 @@ async function remplir0(d) {
   } catch (e) {}
 
   // 3. Servitudes (ABF) et risques
-  s = step(d, "Recherche des servitudes (ABF)…", "run");
+  await autos(d);
+  saveD(d);
+
+  // 4. Règlement
+  await lireReglement(d);
+}
+
+/* ABF (servitude AC1) et risques (Géorisques) : ne dépendent pas du règlement */
+async function autos(d) {
+  d.steps = (d.steps || []).filter(x => !/^(Servitudes|Recherche des servitudes|Risques|Recherche des risques)/.test(x.txt));
+  const s = step(d, "Recherche des servitudes (ABF)…", "run");
+  const G = geomParam({ type: "Point", coordinates: d.pt });
   try {
     const sup = (await getJSON(`${CARTO}/gpu/assiette-sup-s?${G}`)).features || [];
     const ac1 = sup.filter(x => /^ac1/i.test(x.properties.suptype || ""));
@@ -404,6 +415,7 @@ async function remplir0(d) {
     d.servitudes = [...new Set(sup.map(x => (x.properties.suptype || "").toUpperCase()))].filter(Boolean);
     stepSet(d, s, "Servitudes : " + (d.servitudes.join(", ") || "aucune"), "ok");
   } catch (e) { d.cases.abf = { v: "", st: "v", cites: [] }; stepSet(d, s, "Servitudes injoignables, ABF à vérifier", "ko"); }
+  const sr = step(d, "Recherche des risques (argiles)…", "run");
   try {
     const ll = d.pt[0] + "," + d.pt[1];
     const out = [];
@@ -413,14 +425,13 @@ async function remplir0(d) {
       const det = r.data?.[0]?.risques_detail || [];
       det.forEach(x => x.libelle_risque_long && out.push(x.libelle_risque_long));
     } catch (e) {}
-    d.cases.risq = { v: out[0] || "", st: "v", note: out.slice(1).join(" · "), cites: [] };
-  } catch (e) {}
+    const lien = `https://www.georisques.gouv.fr/mes-risques/connaitre-les-risques-pres-de-chez-moi/rapport2?form-commune=true&codeInsee=${encodeURIComponent(d.insee || "")}&lon=${d.pt[0]}&lat=${d.pt[1]}`;
+    d.cases.risq = out.length ? { v: out[0], st: "f", note: out.slice(1).join(" · "), cites: [{ ref: "Géorisques (BRGM)", q: out.join(" · ") }] }
+      : { v: "", st: "v", note: "Géorisques n'a pas répondu. Vérifie sur georisques.gouv.fr : " + lien, cites: [] };
+    stepSet(d, sr, out.length ? "Risques : " + out[0] : "Risques : Géorisques n'a pas répondu, à vérifier", out.length ? "ok" : "ko");
+  } catch (e) { stepSet(d, sr, "Risques : à vérifier", "ko"); }
   saveD(d);
-
-  // 4. Règlement
-  await lireReglement(d);
 }
-
 /* ---------- lecture du règlement PDF ---------- */
 async function trouverPdf(d) {
   if (d.zone?.urlfic) return d.zone.urlfic;
@@ -462,7 +473,7 @@ async function verifierZone(d) {
   else d.verif = { ok: "non", txt: `✗ Non conforme : la zone ${lib} n'apparaît pas autour du terrain sur la carte du Géoportail.` };
   saveD(d);
 }
-const lecture = {}, verifEnCours = {}, enCours = {};   // id du dossier -> texte d'avancement de la lecture
+const lecture = {}, verifEnCours = {}, enCours = {}, autosEnCours = {}, autosFait = {};   // id du dossier -> texte d'avancement de la lecture
 function majLecture(id, t) {
   lecture[id] = t;
   document.querySelectorAll("#relire3").forEach(b => { if (location.hash === "#d=" + id) { b.disabled = !!t && !/✓|!/.test(t); b.textContent = t || "↻ Refaire la synthèse du PLU"; } });
@@ -764,6 +775,7 @@ function renderDos(d) {
   if (!lecture[d.id] && !enCours[d.id] && (d.steps || []).some(s => /^Lecture du r/.test(s.txt))) { d.steps = d.steps.filter(s => !/^Lecture du r/.test(s.txt)); saveD(d); }
   // vérification de la zone faite tout de suite, sans relire le règlement
   if (!d.verif && d.zone && d.zonePages && !verifEnCours[d.id]) { verifEnCours[d.id] = 1; verifierZone(d).then(() => { delete verifEnCours[d.id]; if (location.hash === "#d=" + d.id) renderDos(d); }); }
+  if (d.pt && (!d.cases?.abf?.v || !d.cases?.risq?.v) && !autosEnCours[d.id] && !enCours[d.id] && !autosFait[d.id]) { autosEnCours[d.id] = autosFait[d.id] = 1; autos(d).then(() => { delete autosEnCours[d.id]; if (location.hash === "#d=" + d.id) renderDos(d); }); }
   let vz = false;
   $("steps").innerHTML = (d.steps || []).map(s => {
     const t = s.txt.toLowerCase(), zz = (d.zone?.libelle || "").toLowerCase();
