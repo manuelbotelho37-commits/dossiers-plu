@@ -290,6 +290,18 @@ function step(d, txt, cls) { d.steps.push({ txt, cls }); saveD(d); if (location.
 function stepSet(d, i, txt, cls) { d.steps[i] = { txt, cls }; saveD(d); if (location.hash === "#d=" + d.id) renderDos(d); }
 
 let geomParcelle = null;
+function changerZone(d, x) {
+  const { pct, ...fz } = x; d.zone = fz; d.zoneForcee = fz.libelle; d.zonePages = null;
+  Object.keys(d.cases || {}).forEach(k => { const c = d.cases[k]; if (c.cites && !c.edit) { delete d.cases[k]; if (c.mine) d.cases[k] = { mine: c.mine }; } });
+  d.steps = (d.steps || []).filter(s => !/^(R[èe]glement|Zone |Le document coll)/.test(s.txt)); d.steps.push({ txt: "Zone choisie par toi : " + fz.libelle, cls: "ok" });
+  saveD(d); renderDos(d); window.scrollTo(0, 0); lireReglement(d);
+}
+function choixZones(d) {
+  const l = (d.zones && d.zones[0] && d.zones[0].libelle ? d.zones.slice() : []);
+  (d.zonesProches || []).forEach(z => { if (!l.some(x => x.libelle === z.libelle)) l.push(z); });
+  if (d.zone && !l.some(x => x.libelle === d.zone.libelle)) l.unshift(d.zone);
+  return l;
+}
 const ficheZone = z => ({ libelle: z.libelle, libelong: z.libelong, typezone: z.typezone, urlfic: safeUrl(z.urlfic), docId: z.gpu_doc_id, partition: z.partition, datappro: z.datappro });
 function dansPoly(pt, poly) {   // poly = [anneau extérieur, trous…]
   const inRing = r => { let c = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) { const [xi, yi] = r[i], [xk, yk] = r[k]; if ((yi > pt[1]) !== (yk > pt[1]) && pt[0] < (xk - xi) * (pt[1] - yi) / (yk - yi) + xi) c = !c; } return c; };
@@ -349,9 +361,27 @@ async function remplir(d) {
         }
       }
     } catch (e) {}
+    if (z && d.zoneForcee && d.zoneForcee !== z.libelle) z = { ...z, libelle: d.zoneForcee, libelong: "" };
     if (z) {
       d.zone = ficheZone(z);
       stepSet(d, s, `Zone ${z.libelle}` + (z.libelong ? ` : ${z.libelong}` : ""), "ok");
+      // zones voisines (≈ 250 m autour) : pour pouvoir choisir si le point n'est pas sur le bon terrain
+      try {
+        const [x, y] = d.pt, dx = 0.0034, dy = 0.0023;
+        const sq = { type: "Polygon", coordinates: [[[x - dx, y - dy], [x + dx, y - dy], [x + dx, y + dy], [x - dx, y + dy], [x - dx, y - dy]].map(c => c.map(v => Math.round(v * 1e6) / 1e6))] };
+        const near = (await getJSON(`${CARTO}/gpu/zone-urba?${geomParam(sq)}`)).features || [];
+        const vus = new Set(), lst = [];
+        near.forEach(f => { const l = f.properties.libelle; if (l && !vus.has(l)) { vus.add(l); lst.push(ficheZone(f.properties)); } });
+        d.zonesProches = lst;
+        // si le texte collé ou les captures citent une de ces zones, on la prend
+        const txt = d.colle || "";
+        const citees = lst.filter(zz => new RegExp(`\\bzone\\s+(?:class[ée]e\\s+)?${zz.libelle.replace(/[^\w]/g, "")}\\b`, "i").test(txt));
+        const citee = citees.length === 1 && citees[0].libelle !== z.libelle ? citees[0] : null;   // une seule zone citée, sinon on ne devine pas
+        if (citee && !d.zoneForcee && !(d.zones && d.zones.some(q => q.libelle === z.libelle && q.pct > 60))) {
+          step(d, `Le document collé parle de la zone ${citee.libelle} : je prends ${citee.libelle} au lieu de ${z.libelle}.`, "ok");
+          d.zone = citee; z = { libelle: citee.libelle };
+        }
+      } catch (e) {}
       if (d.zones) step(d, `La parcelle touche plusieurs zones : ${d.zones.map(x => x.libelle + " " + x.pct + " %").join(", ")}. J'ai pris ${z.libelle}, la plus grande.`, "ko");
     } else stepSet(d, s, "Aucune zone trouvée (commune au RNU ou en carte communale ?)", "ko");
   } catch (e) { stepSet(d, s, "Géoportail de l'urbanisme injoignable", "ko"); }
@@ -558,7 +588,9 @@ function renderDos(d) {
   const [lon, lat] = d.pt || [];
   const carte = lon ? `https://www.geoportail-urbanisme.gouv.fr/map/#tile=1&lon=${(+lon).toFixed(6)}&lat=${(+lat).toFixed(6)}&zoom=17` : "";
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
-   ${d.zones && d.zones[0] && d.zones[0].libelle ? `<div class="warnz">La parcelle touche plusieurs zones. Appuie sur la bonne :<div class="zbtns">${d.zones.map((x, i) => `<button type="button" class="zb ${x.libelle === z?.libelle ? "on" : ""}" data-z="${i}">${esc(x.libelle)} <small>${x.pct} %</small></button>`).join("")}</div></div>` : ""}
+   <details class="chzone" ${d.zones && d.zones[0] && d.zones[0].libelle && !d.zoneForcee ? "open" : ""}><summary>${d.zones && d.zones[0] && d.zones[0].libelle && !d.zoneForcee ? "⚠ La parcelle touche plusieurs zones : changer la zone" : "Changer la zone"}</summary>
+     ${choixZones(d).length ? `<div class="zbtns">${choixZones(d).map((x, i) => `<button type="button" class="zb ${x.libelle === z?.libelle ? "on" : ""}" data-z="${i}">${esc(x.libelle)}${x.pct ? ` <small>${x.pct} %</small>` : ""}</button>`).join("")}</div><small class="zaide">Zones autour du terrain, trouvées sur le Géoportail. Compare avec la carte.</small>` : ""}
+     <div class="zman"><input id="zman" placeholder="ou tape la zone, ex. 1AUh" autocomplete="off" autocapitalize="characters"><button type="button" class="ghost" id="zok">OK</button></div></details>
    ${d.methode || carte ? `<p class="meth">${esc(d.methode || "")}${carte ? ` · <a href="${carte}" target="_blank" rel="noopener">Vérifier sur la carte</a>` : ""}</p>` : ""}
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
   $("sum").insertAdjacentHTML("beforeend", `<div class="row2 meta"><div><label>Client</label><input data-m="client" value="${esc(d.client)}" placeholder="Nom du client"></div><div><label>Lotissement ou terrain</label><input data-m="lotis" value="${esc(d.lotis)}" placeholder="Nom"></div></div>`);
@@ -643,12 +675,12 @@ $("relancer").addEventListener("click", async () => {
     if (q && q !== d.adresse) {
       const f = (await geocode(q, 1))[0];
       if (!f) throw new Error("Adresse introuvable");
-      d.adresse = f.properties.label; d.insee = f.properties.citycode; d.pt = f.geometry.coordinates;
+      d.adresse = f.properties.label; d.insee = f.properties.citycode; d.pt = f.geometry.coordinates; delete d.zoneForcee;
     }
     d.sec = $("dsec").value.trim().toUpperCase(); d.num = $("dnum").value.trim();
     const t = $("dcolle").value.trim(); if (t) d.colle = (d.colle ? d.colle + "\n\n" : "") + t;
     const lot = analyser(t).lot; if (lot) d.lot = lot;
-    ["parcelle", "zone", "zones", "zonePages", "doc", "pdf", "abf", "risques"].forEach(k => delete d[k]);
+    ["parcelle", "zone", "zones", "zonesProches", "zonePages", "doc", "pdf", "abf", "risques"].forEach(k => delete d[k]);
     Object.keys(d.cases || {}).forEach(k => { const c = d.cases[k]; if (!c.edit && !c.mine) delete d.cases[k]; else { delete c.cites; delete c.syn; } });
     d.titre = (d.client || d.lotis ? [d.client, d.lotis].filter(Boolean).join(" · ") + " — " : "") + d.adresse;
     saveD(d); $("complete").open = false; window.scrollTo(0, 0);
@@ -664,13 +696,16 @@ $("sum").addEventListener("input", e => {
   saveD(d);
 });
 $("sum").addEventListener("click", e => {
+  if (e.target.id === "zok") {
+    const d = dosCourant(); const v = $("zman").value.trim(); if (!d || !v) return;
+    const x = choixZones(d).find(q => q.libelle.toLowerCase() === v.toLowerCase()) || { ...(d.zone || {}), libelle: v, libelong: "" };
+    changerZone(d, x); return;
+  }
   const zb = e.target.closest("[data-z]");
   if (zb) {
     const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (!d) return;
-    const x = d.zones[+zb.dataset.z]; if (!x || x.libelle === d.zone?.libelle) return;
-    const { pct, ...fz } = x; d.zone = fz; d.zonePages = null;
-    d.steps = (d.steps || []).filter(s => !/^R[èe]glement/.test(s.txt)); d.steps.push({ txt: "Zone choisie : " + x.libelle, cls: "ok" });
-    saveD(d); renderDos(d); lireReglement(d); return;
+    const x = choixZones(d)[+zb.dataset.z]; if (!x || x.libelle === d.zone?.libelle) return;
+    changerZone(d, x); return;
   }
   if (e.target.id === "relire2") { $("relire").click(); e.target.disabled = true; e.target.textContent = "Lecture du règlement…"; return; }
   if (e.target.id !== "zonebtn") return;
