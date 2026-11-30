@@ -1,0 +1,285 @@
+{
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = u => (typeof u === "string" && /^https:\/\//.test(u)) ? u : "";
+const CARTO = "https://apicarto.ign.fr/api";
+if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+/* ---------- stockage sur le téléphone ---------- */
+const LS = "plu-dossiers-v1";
+const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || []; } catch (e) { return []; } };
+const store = a => { try { localStorage.setItem(LS, JSON.stringify(a)); } catch (e) { alertErr("Mémoire du téléphone pleine ou bloquée."); } };
+const getD = id => load().find(d => d.id === id);
+const saveD = d => { const a = load(); const i = a.findIndex(x => x.id === d.id); if (i < 0) a.unshift(d); else a[i] = d; store(a); };
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+function alertErr(m) { $("err").textContent = m; }
+
+/* ---------- appels aux services publics ---------- */
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+const geomParam = g => "geom=" + encodeURIComponent(JSON.stringify(g));
+async function geocode(q, limit = 5) {
+  const u = "https://data.geopf.fr/geocodage/search?limit=" + limit + "&q=" + encodeURIComponent(q);
+  try { return (await getJSON(u)).features || []; }
+  catch (e) { return (await getJSON("https://api-adresse.data.gouv.fr/search/?limit=" + limit + "&q=" + encodeURIComponent(q))).features || []; }
+}
+function centroid(geom) {
+  let ring = geom.type === "MultiPolygon" ? geom.coordinates[0][0] : geom.type === "Polygon" ? geom.coordinates[0] : null;
+  if (!ring) return geom.coordinates;
+  let x = 0, y = 0; ring.forEach(p => { x += p[0]; y += p[1]; });
+  return [x / ring.length, y / ring.length];
+}
+
+/* ---------- autocomplétion de l'adresse ---------- */
+let sugT, chosen = null;
+$("adr").addEventListener("input", () => {
+  chosen = null; clearTimeout(sugT);
+  const q = $("adr").value.trim();
+  if (q.length < 4) { $("sugg").hidden = true; return; }
+  sugT = setTimeout(async () => {
+    try {
+      const f = await geocode(q, 5);
+      $("sugg").innerHTML = f.map((x, i) => `<li tabindex="0" data-i="${i}">${esc(x.properties.label)}</li>`).join("");
+      $("sugg").hidden = !f.length; $("sugg")._f = f;
+    } catch (e) { $("sugg").hidden = true; }
+  }, 300);
+});
+$("sugg").addEventListener("click", e => {
+  const li = e.target.closest("li"); if (!li) return;
+  chosen = $("sugg")._f[+li.dataset.i];
+  $("adr").value = chosen.properties.label; $("sugg").hidden = true;
+});
+
+/* ---------- liste des dossiers ---------- */
+function renderList() {
+  const a = load();
+  $("dl").innerHTML = a.length ? a.map(d => `<li data-id="${esc(d.id)}"><span><span class="z">${esc(d.zone?.libelle || "")}</span>${esc(d.titre)}</span><small>${esc(d.date)}</small></li>`).join("")
+    : `<li style="cursor:default"><span>Aucun dossier pour l'instant. Tape une adresse ci-dessus.</span></li>`;
+  $("ver").textContent = "Version " + APP_VERSION + " · " + a.length + " dossier(s) enregistré(s) sur ce téléphone, sans compte.";
+}
+$("dl").addEventListener("click", e => { const li = e.target.closest("li[data-id]"); if (li) location.hash = "d=" + li.dataset.id; });
+
+/* ---------- navigation ---------- */
+function route() {
+  const m = location.hash.match(/^#d=([\w-]+)/);
+  const d = m && getD(m[1]);
+  $("v-list").hidden = !!d; $("v-dos").hidden = !d; $("back").hidden = !d;
+  if (d) renderDos(d); else renderList();
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+$("back").addEventListener("click", () => { location.hash = ""; });
+
+/* ---------- création d'un dossier ---------- */
+$("f").addEventListener("submit", async e => {
+  e.preventDefault(); alertErr("");
+  const q = $("adr").value.trim(), sec = $("sec").value.trim().toUpperCase(), num = $("num").value.trim();
+  if (!q) { alertErr("Tape au moins l'adresse ou le nom de la commune."); return; }
+  $("go").disabled = true; $("go").textContent = "Recherche de l'adresse…";
+  try {
+    const f = chosen || (await geocode(q, 1))[0];
+    if (!f) throw new Error("Adresse introuvable. Essaie avec le nom de la commune.");
+    const d = { id: Date.now().toString(36), titre: f.properties.label, adresse: f.properties.label, insee: f.properties.citycode,
+      pt: f.geometry.coordinates, sec, num, date: new Date().toLocaleDateString("fr-FR"), cases: {}, steps: [] };
+    saveD(d); location.hash = "d=" + d.id;
+    $("adr").value = ""; $("sec").value = ""; $("num").value = ""; chosen = null;
+    remplir(d);
+  } catch (err) { alertErr(err.message || "Recherche impossible. Vérifie la connexion."); }
+  $("go").disabled = false; $("go").textContent = "Créer le dossier";
+});
+
+function step(d, txt, cls) { d.steps.push({ txt, cls }); saveD(d); if (location.hash === "#d=" + d.id) renderDos(d); return d.steps.length - 1; }
+function stepSet(d, i, txt, cls) { d.steps[i] = { txt, cls }; saveD(d); if (location.hash === "#d=" + d.id) renderDos(d); }
+
+async function remplir(d) {
+  d.steps = [];
+  step(d, "Adresse : " + d.adresse, "ok");
+  // 1. Parcelle
+  let s = step(d, "Recherche de la parcelle…", "run");
+  try {
+    let url;
+    if (d.sec && d.num) url = `${CARTO}/cadastre/parcelle?code_insee=${d.insee}&section=${encodeURIComponent(d.sec.padStart(2, "0"))}&numero=${encodeURIComponent(d.num.padStart(4, "0"))}`;
+    else url = `${CARTO}/cadastre/parcelle?${geomParam({ type: "Point", coordinates: d.pt })}`;
+    const p = (await getJSON(url)).features?.[0];
+    if (p) {
+      const pr = p.properties;
+      d.parcelle = { section: pr.section, numero: pr.numero, surface: pr.contenance, idu: pr.idu };
+      d.pt = centroid(p.geometry);
+      d.titre = d.adresse + " · " + pr.section + " " + pr.numero;
+      stepSet(d, s, `Parcelle : section ${pr.section} n° ${pr.numero}` + (pr.contenance ? ` · ${pr.contenance} m²` : ""), "ok");
+    } else stepSet(d, s, "Parcelle non trouvée à ce point (on continue avec l'adresse)", "ko");
+  } catch (e) { stepSet(d, s, "Cadastre injoignable (on continue avec l'adresse)", "ko"); }
+
+  const G = geomParam({ type: "Point", coordinates: d.pt });
+  // 2. Zone et document
+  s = step(d, "Recherche de la zone du PLU…", "run");
+  try {
+    const z = (await getJSON(`${CARTO}/gpu/zone-urba?${G}`)).features?.[0]?.properties;
+    if (z) {
+      d.zone = { libelle: z.libelle, libelong: z.libelong, typezone: z.typezone, urlfic: safeUrl(z.urlfic), docId: z.gpu_doc_id, partition: z.partition, datappro: z.datappro };
+      stepSet(d, s, `Zone ${z.libelle}` + (z.libelong ? ` : ${z.libelong}` : ""), "ok");
+    } else stepSet(d, s, "Aucune zone trouvée (commune au RNU ou en carte communale ?)", "ko");
+  } catch (e) { stepSet(d, s, "Géoportail de l'urbanisme injoignable", "ko"); }
+  try {
+    const doc = (await getJSON(`${CARTO}/gpu/document?${G}`)).features?.[0]?.properties;
+    if (doc) d.doc = { type: doc.du_type, titre: doc.grid_title, id: doc.id || d.zone?.docId, partition: doc.partition, date: doc.datappro || doc.approval_date || "" };
+  } catch (e) {}
+
+  // 3. Servitudes (ABF) et risques
+  s = step(d, "Recherche des servitudes (ABF)…", "run");
+  try {
+    const sup = (await getJSON(`${CARTO}/gpu/assiette-sup-s?${G}`)).features || [];
+    const ac1 = sup.filter(x => /^ac1/i.test(x.properties.suptype || ""));
+    d.cases.abf = ac1.length
+      ? { v: "Oui : périmètre de monument historique", st: "f", cites: ac1.map(x => ({ ref: "Servitude AC1", q: x.properties.nomsuplitt || x.properties.nomass || "Monument historique" })) }
+      : { v: "Non : aucune servitude AC1 trouvée", st: "f", cites: [] };
+    d.servitudes = [...new Set(sup.map(x => (x.properties.suptype || "").toUpperCase()))].filter(Boolean);
+    stepSet(d, s, "Servitudes : " + (d.servitudes.join(", ") || "aucune"), "ok");
+  } catch (e) { d.cases.abf = { v: "", st: "v", cites: [] }; stepSet(d, s, "Servitudes injoignables, ABF à vérifier", "ko"); }
+  try {
+    const ll = d.pt[0] + "," + d.pt[1];
+    const out = [];
+    try { const r = await getJSON("https://georisques.gouv.fr/api/v1/rga?latlon=" + ll); if (r.exposition) out.push("Argiles : " + r.exposition.toLowerCase()); } catch (e) {}
+    try {
+      const r = await getJSON("https://georisques.gouv.fr/api/v1/gaspar/risques?latlon=" + ll);
+      const det = r.data?.[0]?.risques_detail || [];
+      det.forEach(x => x.libelle_risque_long && out.push(x.libelle_risque_long));
+    } catch (e) {}
+    d.cases.risq = { v: out[0] || "", st: "v", note: out.slice(1).join(" · "), cites: [] };
+  } catch (e) {}
+  saveD(d);
+
+  // 4. Règlement
+  await lireReglement(d);
+}
+
+/* ---------- lecture du règlement PDF ---------- */
+async function trouverPdf(d) {
+  if (d.zone?.urlfic) return d.zone.urlfic;
+  const id = d.doc?.id || d.zone?.docId, part = d.doc?.partition || d.zone?.partition;
+  if (!id) return "";
+  try {
+    const files = await getJSON(`https://www.geoportail-urbanisme.gouv.fr/api/document/${id}/files`);
+    const f = (files || []).find(x => /r[eè]glement/i.test(x.name || x.title || "") && !/graphique|zonage|plan/i.test(x.name || x.title || "") && /\.pdf$/i.test(x.name || ""));
+    if (f) return safeUrl(f.url) || `https://data.geopf.fr/annexes/gpu/documents/${part}/${id}/${f.name}`;
+  } catch (e) {}
+  return "";
+}
+async function lireReglement(d, data) {
+  const s = step(d, "Lecture du règlement…", "run");
+  try {
+    if (!window.pdfjsLib) throw new Error("lecteur PDF non chargé");
+    if (!data) { d.pdf = await trouverPdf(d); if (!d.pdf) throw new Error("règlement introuvable"); }
+    const pdf = await pdfjsLib.getDocument(data ? { data } : { url: d.pdf }).promise;
+    const pages = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const c = await (await pdf.getPage(i)).getTextContent();
+      pages.push(c.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(" ").replace(/[ \t]+/g, " "));
+    }
+    const n = extraire(d, pages);
+    stepSet(d, s, `Règlement lu (${pdf.numPages} pages) : ${n} cases pré-remplies, à vérifier`, "ok");
+  } catch (e) {
+    stepSet(d, s, "Règlement non lu automatiquement (" + e.message + "). Tu peux l'ouvrir, ou choisir le PDF enregistré sur le téléphone.", "ko");
+  }
+  saveD(d); if (location.hash === "#d=" + d.id) renderDos(d);
+}
+
+function extraire(d, pages) {
+  const lib = d.zone?.libelle || "";
+  const parent = (lib.match(/^\d*[A-Z]+/) || [lib])[0];
+  if (!parent) return 0;
+  const P = parent.replace(/[^\w]/g, "");
+  const reArt = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*\\d`, "i");
+  let hits = pages.map((t, i) => reArt.test(t) ? i : -1).filter(i => i >= 0);
+  if (hits.length < 2) { const reZ = new RegExp(`zones?\\s+${P}\\b`); hits = pages.map((t, i) => reZ.test(t) ? i : -1).filter(i => i >= 0); }
+  const lo = hits.length ? hits[0] : 0, hi = hits.length ? Math.min(hits[hits.length - 1], lo + 40) : pages.length - 1;
+  const reLib = lib !== parent ? new RegExp(`\\b${lib.replace(/[^\w]/g, "")}\\b`) : null;
+  const phrases = [];
+  for (let i = lo; i <= hi; i++) pages[i].split(/(?<=[.;])\s+(?=[A-ZÀ-Ý«•\-])|\n\s*\n/).forEach(t => { t = t.replace(/\s+/g, " ").trim(); if (t.length > 30) phrases.push({ t, p: i + 1 }); });
+  let n = 0;
+  CASES.filter(c => !c.auto).forEach(c => {
+    let ap = -1;
+    if (c.art) { const r = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*${c.art}\\b`, "i"); for (let i = lo; i <= hi; i++) if (r.test(pages[i])) { ap = i + 1; break; } }
+    const sc = phrases.map(ph => {
+      const low = ph.t.toLowerCase();
+      const k = c.mots.filter(m => low.includes(m)).length;
+      if (!k) return null;
+      let v = k * 2 + (reLib && reLib.test(ph.t) ? 4 : 0) + (ap > 0 && ph.p >= ap && ph.p <= ap + 2 ? 4 : 0) + (/\d/.test(ph.t) ? 1 : 0);
+      return { ...ph, v };
+    }).filter(Boolean).sort((a, b) => b.v - a.v).slice(0, 3);
+    if (!sc.length) return;
+    const NUM = /\d+(?:[.,]\d+)?\s*(?:mètres?|m²|m\b|%|°|degrés|cm)/gi;
+    const src = (reLib && sc.filter(x => reLib.test(x.t) && NUM.test(x.t))) || [];
+    const nums = [...new Set((src.length ? src : sc.slice(0, 1)).flatMap(x => x.t.match(NUM) || []))].slice(0, 4);
+    sc.sort((a, b) => a.p - b.p);
+    const old = d.cases[c.k] || {};
+    d.cases[c.k] = { v: old.edit ? old.v : nums.join(" · "), edit: old.edit, note: old.note, st: "v",
+      cites: sc.map(x => ({ ref: "Règlement, page " + x.p, q: x.t.length > 600 ? x.t.slice(0, 600) + " […]" : x.t })) };
+    n++;
+  });
+  return n;
+}
+
+/* ---------- affichage d'un dossier ---------- */
+function renderDos(d) {
+  const z = d.zone;
+  $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
+   <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
+  $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
+  $("cases").innerHTML = CASES.map(c => {
+    const x = d.cases[c.k] || {};
+    const full = x.v || (x.cites && x.cites.length);
+    return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? `<span class="st ${x.st === "f" ? "f" : "v"}">${x.st === "f" ? "Trouvé" : "À vérifier"}</span>` : ""}</div>
+     <div class="body"><input class="val" data-k="${c.k}" value="${esc(x.v)}" placeholder="À remplir" aria-label="${esc(c.t)}">
+     ${x.note ? `<p class="note">${esc(x.note)}</p>` : ""}
+     ${x.cites && x.cites.length ? `<details open><summary>Article du PLU</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><q>${esc(q.q)}</q>`).join("")}</div></details>` : ""}
+     <textarea class="mine" data-n="${c.k}" rows="1" placeholder="Ma note">${esc(x.mine)}</textarea></div></li>`;
+  }).join("");
+  const pdf = safeUrl(d.pdf);
+  $("pdf").hidden = !pdf; if (pdf) $("pdf").href = pdf;
+  $("pdfpick").hidden = false;
+}
+$("cases").addEventListener("input", e => {
+  const m = location.hash.match(/^#d=([\w-]+)/); if (!m) return;
+  const d = getD(m[1]); if (!d) return;
+  const k = e.target.dataset.k || e.target.dataset.n; if (!k) return;
+  d.cases[k] = d.cases[k] || {};
+  if (e.target.dataset.k) { d.cases[k].v = e.target.value; d.cases[k].edit = true; } else d.cases[k].mine = e.target.value;
+  saveD(d);
+});
+$("pdffile").addEventListener("change", async e => {
+  const f = e.target.files[0]; const m = location.hash.match(/^#d=([\w-]+)/);
+  if (!f || !m) return; const d = getD(m[1]);
+  await lireReglement(d, new Uint8Array(await f.arrayBuffer()));
+  e.target.value = "";
+});
+$("del").addEventListener("click", () => {
+  const m = location.hash.match(/^#d=([\w-]+)/); if (!m) return;
+  const b = $("del");
+  if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Appuie encore pour confirmer"; setTimeout(() => { delete b.dataset.sure; b.textContent = "Supprimer ce dossier"; }, 4000); return; }
+  store(load().filter(d => d.id !== m[1])); delete b.dataset.sure; b.textContent = "Supprimer ce dossier"; location.hash = "";
+});
+
+/* ---------- sauvegarde / restauration ---------- */
+$("exp").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(load(), null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "dossiers-plu-" + new Date().toISOString().slice(0, 10) + ".json"; document.body.appendChild(a); a.click(); a.remove();
+});
+$("imp").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const inc = JSON.parse(await f.text()); if (!Array.isArray(inc)) throw 0;
+    const a = load(); inc.forEach(d => { if (d && d.id && !a.some(x => x.id === d.id)) a.push(d); }); store(a); renderList();
+    alertErr("");
+  } catch (err) { alertErr("Ce fichier n'est pas une sauvegarde de dossiers PLU."); }
+  e.target.value = "";
+});
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+route();
+}

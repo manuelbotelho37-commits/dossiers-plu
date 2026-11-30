@@ -1,0 +1,23 @@
+// ============================================================
+//  LES CASES DU DOSSIER — c'est ce fichier qu'on modifie
+//  pour ajouter, enlever ou déplacer une case.
+//  t    : titre affiché
+//  mots : mots cherchés dans le règlement
+//  art  : numéro d'article dans les anciens PLU (U 6, U 7…)
+//  auto : case remplie par une autre source que le règlement
+// ============================================================
+const CASES = [
+  { k: "voie", t: "Implantation par rapport à la voirie", mots: ["alignement", "voie", "emprise publique", "emprises publiques", "recul"], art: 6 },
+  { k: "lim",  t: "Limites séparatives",                  mots: ["limite séparative", "limites séparatives"], art: 7 },
+  { k: "haut", t: "Hauteur",                              mots: ["hauteur", "égout", "faîtage", "acrotère"], art: 10 },
+  { k: "emp",  t: "Emprise au sol",                       mots: ["emprise au sol"], art: 9 },
+  { k: "toit", t: "Toiture",                              mots: ["toiture", "pente", "ardoise", "tuile", "couverture"], art: 11 },
+  { k: "fac",  t: "Façades",                              mots: ["enduit", "façade", "façades"], art: 11 },
+  { k: "men",  t: "Menuiseries et couleurs",              mots: ["menuiserie", "menuiseries", "volet", "volets", "coloris"], art: 11 },
+  { k: "clo",  t: "Clôtures",                             mots: ["clôture", "clôtures", "mur bahut", "haie"], art: 11 },
+  { k: "sta",  t: "Stationnement",                        mots: ["stationnement", "places"], art: 12 },
+  { k: "vert", t: "Espaces verts",                        mots: ["espaces verts", "plantation", "arbre", "pleine terre", "espaces libres"], art: 13 },
+  { k: "abf",  t: "ABF (monument historique)",            auto: "abf" },
+  { k: "risq", t: "Risques",                              auto: "risques" }
+];
+const APP_VERSION = "1.0 · 30/11/2026";
