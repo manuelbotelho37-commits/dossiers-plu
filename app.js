@@ -16,7 +16,8 @@ function lesCases() {
     const low = (t || "").toLowerCase();
     if (/abf|monument|historique|architecte/.test(low)) return { k: "abf", t, auto: "abf" };
     if (/risque|argile|inondation|sismi/.test(low)) return { k: "risq", t, auto: "risques" };
-    const modele = CASES.find(c => !c.auto && (low.includes(c.t.toLowerCase().split(" ")[0]) || c.mots.some(m => low.includes(m))));
+    const th = themeDe({ t });
+    const modele = (th && CASES.find(c => c.k === th)) || CASES.find(c => !c.auto && (low.includes(c.t.toLowerCase().split(" ")[0]) || c.mots.some(m => low.includes(m))));
     const mots = [...new Set([...(modele ? modele.mots : []), ...low.split(/[^a-zà-ÿ²°]+/).filter(w => w.length > 3)])];
     return { k: "c" + i, t, mots, art: modele ? modele.art : 0 };
   });
@@ -332,7 +333,7 @@ async function lireReglement(d, data) {
   const s = step(d, "Lecture du règlement…", "run");
   try {
     if (!window.pdfjsLib) throw new Error("lecteur PDF non chargé");
-    if (!data) { d.pdf = await trouverPdf(d); if (!d.pdf) throw new Error("règlement introuvable"); }
+    if (!data) { d.pdf = safeUrl(d.pdf) || await trouverPdf(d); if (!d.pdf) throw new Error("règlement introuvable"); }
     const pdf = await pdfjsLib.getDocument(data ? { data } : { url: d.pdf }).promise;
     const pages = [];
     for (let i = 1; i <= pdf.numPages; i++) {
@@ -356,6 +357,7 @@ function extraire(d, pages) {
   let hits = pages.map((t, i) => reArt.test(t) ? i : -1).filter(i => i >= 0);
   if (hits.length < 2) { const reZ = new RegExp(`zones?\\s+${P}\\b`); hits = pages.map((t, i) => reZ.test(t) ? i : -1).filter(i => i >= 0); }
   const lo = hits.length ? hits[0] : 0, hi = hits.length ? Math.min(hits[hits.length - 1], lo + 40) : pages.length - 1;
+  d.zonePages = hits.length ? { de: lo + 1, a: hi + 1, total: pages.length } : null;
   const reLib = lib !== parent ? new RegExp(`\\b${lib.replace(/[^\w]/g, "")}\\b`) : null;
   const phrases = [];
   for (let i = lo; i <= hi; i++) pages[i].split(/(?<=[.;])\s+(?=[A-ZÀ-Ý«•\-])|\n\s*\n/).forEach(t => { t = t.replace(/\s+/g, " ").trim(); if (t.length > 30) phrases.push({ t, p: i + 1 }); });
@@ -364,30 +366,120 @@ function extraire(d, pages) {
     let ap = -1;
     if (c.art) { const r = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*${c.art}\\b`, "i"); for (let i = lo; i <= hi; i++) if (r.test(pages[i])) { ap = i + 1; break; } }
     const sc = phrases.map(ph => {
-      const low = ph.t.toLowerCase();
-      const k = c.mots.filter(m => low.includes(m)).length;
+      const low = sansAcc(ph.t);
+      const k = c.mots.filter(m => low.includes(sansAcc(m))).length;
       if (!k) return null;
       let v = k * 2 + (reLib && reLib.test(ph.t) ? 4 : 0) + (ap > 0 && ph.p >= ap && ph.p <= ap + 2 ? 4 : 0) + (/\d/.test(ph.t) ? 1 : 0);
       return { ...ph, v };
-    }).filter(Boolean).sort((a, b) => b.v - a.v).slice(0, 3);
+    }).filter(Boolean).filter(x => !THEMES[themeDe(c)] || THEMES[themeDe(c)].test(sansAcc(x.t))).sort((a, b) => b.v - a.v).slice(0, 3);
     if (!sc.length) return;
-    const NUM = /\d+(?:[.,]\d+)?\s*(?:mètres?|m²|m\b|%|°|degrés|cm)/gi;
-    const src = (reLib && sc.filter(x => reLib.test(x.t) && NUM.test(x.t))) || [];
-    const nums = [...new Set((src.length ? src : sc.slice(0, 1)).flatMap(x => x.t.match(NUM) || []))].slice(0, 4);
+    const sy = synthese(c, sc);
     sc.sort((a, b) => a.p - b.p);
     const old = d.cases[c.k] || {};
-    d.cases[c.k] = { v: old.edit ? old.v : nums.join(" · "), edit: old.edit, note: old.note, st: "v",
+    d.cases[c.k] = { v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, syn: sy.s, st: "v",
       cites: sc.map(x => ({ ref: "Règlement, page " + x.p, q: x.t.length > 600 ? x.t.slice(0, 600) + " […]" : x.t })) };
     n++;
   });
   return n;
 }
 
+/* ---------- synthèse d'une case : le chiffre d'abord, puis une phrase courte ---------- */
+const sansAcc = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const THEMES = {
+  voie: /retrait|recul|alignement|voie|emprise publique/,
+  lim: /limite|separative|h\s*\/\s*2|distance/,
+  haut: /hauteur|egout|faitage|acrotere|r\s*\+\s*\d/,
+  toit: /pente|toiture|°|degre|ardoise|tuile|couverture|versant|toit/,
+  emp: /emprise au sol|coefficient d.emprise|%/,
+  clo: /cloture|haie|grillage|portail|mur bahut|muret/,
+  men: /menuiserie|volet|bois|pvc|alu|couleur|teinte|fenetre|baie/,
+  pluv: /pluvia|infiltr|ruissel|recuper|retention|cuve|exutoire/
+};
+const CONTRE = { voie: /limite|separative/, lim: /alignement|voie|emprise publique/, haut: /cloture/, clo: /construction|egout|faitage/ };
+const NUMU = /(?:entre\s+(\d+(?:[.,]\d+)?)\s*(?:m|%|°|degres?)?\s+et\s+)?(\d+(?:[.,]\s?\d+)?)\s*(metres?|m²|m2|m\b|%|°|degres?|cm)/i;
+function themeDe(c) {
+  const low = (c.t || "").toLowerCase();
+  if (/clôture|cloture/.test(low)) return "clo";
+  if (/voirie|voie|alignement/.test(low)) return "voie";
+  if (/limite|séparativ/.test(low)) return "lim";
+  if (/toit|pente/.test(low)) return "toit";
+  if (/emprise/.test(low)) return "emp";
+  if (/menuiser/.test(low)) return "men";
+  if (/hauteur/.test(low)) return "haut";
+  if (/menuiser/.test(low)) return "men";
+  if (/pluie|pluvia/.test(low)) return "pluv";
+  return "";
+}
+function synthese(c, sc) {
+  const th = themeDe(c), re = THEMES[th] || new RegExp((c.mots || []).map(m => sansAcc(m).replace(/[.*+?^${}()|[\]\\]/g, "")).join("|") || "x");
+  const morceaux = [];
+  sc.forEach((ph, rang) => ph.t.split(/[;:•]|\s[-–]\s|\(|\)|\.\s|\n|,\s(?=soit|sauf|ou\s|et\s)/).forEach(m => {
+    m = m.replace(/\s+/g, " ").replace(/^[\s,.\-–]+|[\s,.]+$/g, "").trim();
+    if (m.length < 8 || m.length > 160) return;
+    const a = sansAcc(m);
+    if (!re.test(a)) return;
+    let v = 3;
+    if (NUMU.test(a)) v += 3;
+    if (/minim|maxim|au moins|au plus|ne (peut|doit)|doi(t|vent)|interdit|obligatoire|autoris|impose|inferieur|superieur|egal|comprise?/.test(a)) v += 2;
+    if (th === "lim" && /limite/.test(a)) v += 2;
+    if (th === "voie" && /retrait|recul|alignement/.test(a)) v += 2;
+    if (CONTRE[th] && CONTRE[th].test(a)) return;
+    if (/schema|illustrati|figure|croquis/.test(a)) v -= 4;
+    v -= rang;
+    if (v > 2) morceaux.push({ m, v });
+  }));
+  morceaux.sort((a, b) => b.v - a.v);
+  const vus = [], garde = [];
+  for (const x of morceaux) { const k = x.m.toLowerCase().slice(0, 30); if (vus.includes(k)) continue; vus.push(k); if (garde.length && !NUMU.test(sansAcc(x.m))) continue; garde.push(x.m); if (garde.length === 2) break; }
+  const prem = garde.find(m => NUMU.test(sansAcc(m))) || "";
+  let v = "";
+  if (prem) {
+    const n = sansAcc(prem).match(NUMU);
+    const u = n[3].replace(/^metres?$/, "m").replace(/^degres?$/, "°").replace(/^m2$/, "m²");
+    const sep = /^[°%]$/.test(u) ? "" : " ";
+    v = (n[1] ? n[1] + " à " : "") + n[2].replace(/\s/g, "") + sep + u;
+    if (!n[1]) { const a = sansAcc(prem); if (/minim|au moins|superieur/.test(a)) v += " minimum"; else if (/maxim|au plus|ne (peut|doit) (pas )?(depasser|exceder)|ne depasser|inferieur/.test(a)) v += " maximum"; }
+  } else if (garde[0]) v = garde[0].length > 60 ? garde[0].slice(0, 57) + "…" : garde[0];
+  const s = garde.map(m => m.charAt(0).toUpperCase() + m.slice(1)).join(". ");
+  return { v, s: s ? s + "." : "" };
+}
+
+/* ---------- le PLU de la zone seulement (pages extraites du règlement) ---------- */
+let libP = null;
+function chargerPdfLib() {
+  if (window.PDFLib) return Promise.resolve();
+  return libP || (libP = new Promise((ok, ko) => {
+    const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
+    s.onload = ok; s.onerror = () => { libP = null; ko(new Error("outil PDF injoignable")); }; document.head.appendChild(s);
+  }));
+}
+async function ouvrirZone(d, btn) {
+  const t = btn.textContent; btn.disabled = true; btn.textContent = "Préparation des pages " + d.zonePages.de + " à " + d.zonePages.a + "…";
+  try {
+    await chargerPdfLib();
+    const src = await PDFLib.PDFDocument.load(await (await fetch(d.pdf)).arrayBuffer(), { ignoreEncryption: true });
+    const out = await PDFLib.PDFDocument.create();
+    const idx = []; for (let i = d.zonePages.de - 1; i < Math.min(d.zonePages.a, src.getPageCount()); i++) idx.push(i);
+    (await out.copyPages(src, idx)).forEach(p => out.addPage(p));
+    const url = URL.createObjectURL(new Blob([await out.save()], { type: "application/pdf" }));
+    const a = document.createElement("a"); a.href = url;
+    a.download = `PLU zone ${(d.zone?.libelle || "").replace(/[^\w-]/g, "")} - pages ${d.zonePages.de} a ${d.zonePages.a}.pdf`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    btn.textContent = "PDF de la zone enregistré dans tes téléchargements";
+    setTimeout(() => { btn.textContent = t; btn.disabled = false; }, 4000); return;
+  } catch (e) { alert0(btn, "Impossible de découper le PDF (" + e.message + "). Ouvre le règlement complet en bas, pages " + d.zonePages.de + " à " + d.zonePages.a + "."); }
+  btn.textContent = t; btn.disabled = false;
+}
+function alert0(btn, m) { const p = btn.parentNode.querySelector(".zerr"); if (p) p.textContent = m; }
+
 /* ---------- affichage d'un dossier ---------- */
 function renderDos(d) {
   const z = d.zone;
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
+  const pdfz = safeUrl(d.pdf);
+  if (pdfz && d.zonePages) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Pages ${d.zonePages.de} à ${d.zonePages.a} du règlement (${d.zonePages.total} pages en tout)</span><button class="go" type="button" id="zonebtn">Ouvrir le PLU de ma zone</button><a class="lien2" href="${esc(pdfz)}" target="_blank" rel="noopener">ou le règlement complet</a><p class="zerr"></p></div>`);
+  else if (pdfz) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><a class="go" href="${esc(pdfz)}" target="_blank" rel="noopener">Ouvrir le règlement du PLU</a></div>`);
   if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<a href="${c}" target="_blank" rel="noopener"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></a>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
@@ -396,14 +488,23 @@ function renderDos(d) {
     const full = x.v || (x.cites && x.cites.length);
     return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? `<span class="st ${x.st === "f" ? "f" : "v"}">${x.st === "f" ? "Trouvé" : "À vérifier"}</span>` : ""}</div>
      <div class="body"><input class="val" data-k="${c.k}" value="${esc(x.v)}" placeholder="À remplir" aria-label="${esc(c.t)}">
+     ${x.syn ? `<p class="syn">${esc(x.syn)}</p>` : ""}
      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ""}
-     ${x.cites && x.cites.length ? `<details open><summary>Article du PLU</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><q>${esc(q.q)}</q>`).join("")}</div></details>` : ""}
+     ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => q.ref.replace(/\D+/g, "")))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${esc(q.q)}</p>`).join("")}</div></details>` : ""}
      <textarea class="mine" data-n="${c.k}" rows="1" placeholder="Ma note">${esc(x.mine)}</textarea></div></li>`;
   }).join("");
   const pdf = safeUrl(d.pdf);
   $("pdf").hidden = !pdf; if (pdf) $("pdf").href = pdf;
   $("pdfpick").hidden = false;
 }
+$("sum").addEventListener("click", e => {
+  if (e.target.id !== "zonebtn") return;
+  const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (d) ouvrirZone(d, e.target);
+});
+$("relire").addEventListener("click", async () => {
+  const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (!d) return;
+  d.steps = (d.steps || []).filter(s => !/^R[èe]glement/.test(s.txt)); await lireReglement(d);
+});
 $("cases").addEventListener("input", e => {
   const m = location.hash.match(/^#d=([\w-]+)/); if (!m) return;
   const d = getD(m[1]); if (!d) return;

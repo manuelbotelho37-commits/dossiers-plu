@@ -12,7 +12,7 @@
 <title>Mes dossiers PLU</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Public+Sans:wght@400;600;800&family=Source+Serif+4:wght@400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <div class="app">
@@ -48,12 +48,12 @@
     <div class="pad">
       <ul class="steps" id="steps"></ul>
       <ol class="list" id="cases"></ol>
-      <div class="tools"><a class="ghost" id="pdf" target="_blank" rel="noopener" hidden>Ouvrir le règlement</a><label class="ghost file" id="pdfpick" hidden>Lire un règlement PDF du téléphone<input type="file" id="pdffile" accept="application/pdf"></label><button class="ghost danger" id="del" type="button">Supprimer ce dossier</button></div>
+      <div class="tools"><a class="ghost" id="pdf" target="_blank" rel="noopener" hidden>Ouvrir le règlement</a><label class="ghost file" id="pdfpick" hidden>Lire un règlement PDF du téléphone<input type="file" id="pdffile" accept="application/pdf"></label><button class="ghost" id="relire" type="button">Refaire la synthèse du PLU</button><button class="ghost danger" id="del" type="button">Supprimer ce dossier</button></div>
     </div>
   </main>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="cases.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script src="cases.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
