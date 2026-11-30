@@ -523,7 +523,7 @@ function extraire(d, pages) {
     const th = themeDe(c);
     const b = SECTIONS[th] && sectionBloc(th, lignes, lib);
     if (b) {   // on a trouvé le paragraphe du règlement qui traite ce sujet : on le lit en entier
-      const sy = syntheseBloc(th, b.phrases);
+      const sy = syntheseBloc(th, b.phrases, lib);
       const old = d.cases[c.k] || {};
       d.cases[c.k] = { v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.lignes, st: "v",
         cites: b.morceaux.map(m => ({ ref: (m === b.morceaux[0] ? b.titre + " — " : "") + "page " + m.p, q: m.t })) };
@@ -586,7 +586,7 @@ function sectionBloc(th, lignes, lib) {
   }
   if (!corps.length) return null;
   const texte = corps.map(x => x.l).join(" ").replace(/\s+/g, " ");
-  const phrases = texte.split(/(?<=[.;:])\s+(?=[A-ZÀ-Ýa-zà-ÿ•▪●-])|\s*[•▪●]\s*|\s+[-–]\s+(?=[a-zà-ÿA-Z])/).map(s => s.trim()).filter(s => s.length > 8);
+  const phrases = texte.split(/\s\d?[A-Z]{1,3}\s?[A-Z]?\s?\.\s?\d+\s+|(?<=[.;:])\s+(?=[A-ZÀ-Ýa-zà-ÿ•▪●-])|\s*[•▪●]\s*|\s+[-–]\s+(?=[a-zà-ÿA-Z])/).map(s => s.trim()).filter(s => s.length > 8);
   const morceaux = [];   // texte du PLU découpé par page
   corps.forEach(x => { const m = morceaux[morceaux.length - 1]; if (m && m.p === x.p) m.t += " " + x.l; else morceaux.push({ p: x.p, t: x.l }); });
   let total = 0; morceaux.forEach(m => { m.t = m.t.replace(/\s+/g, " ").replace(/\s*([•▪●])\s*/g, "\n$1 "); });
@@ -599,7 +599,14 @@ function nombre(m) {
   const u = n[3].replace(/^metres?$/, "m").replace(/^degres?$/, "°").replace(/^m2$/, "m²");
   return (n[1] ? n[1] + " à " : "") + n[2].replace(/\s/g, "") + (/^[°%]$/.test(u) ? "" : " ") + u;
 }
-function syntheseBloc(th, phrases) {
+function syntheseBloc(th, phrases, lib) {
+  const L = sansAcc(lib || "").replace(/\s/g, "").replace(/[.*+?^${}()|[\]\\]/g, "");
+  const autreSecteur = s => { if (!L) return false; const a = sansAcc(s); const m = a.match(new RegExp(L + "\\s?([a-z]{1,4})\\b")); return !!(m && m[1] && !/hors\s+(le\s+)?secteur/.test(a)); };
+  const verbe = /\b(est|sont|doi(t|vent)|peu(t|vent)|pourr(a|ont)|ser(a|ont)|devr(a|ont)|ne |limitee?s? a|autorisee?s?|interdite?s?|imposee?s?|fixee?s?|comprise?s? entre|implantee?s?)\b/;
+  phrases = phrases.map(s => s.replace(/\s*\b\d?[A-Z]{1,3}\s?[A-Z]?\s?\.\s?\d+\s*\.?\s*$/, "").replace(/\s*\.\s*\d+\s*\.?\s*$/, ".").trim())
+    .filter(s => { const a = sansAcc(s); return !autreSecteur(s) && (verbe.test(a) || /^soit\b/.test(a) || /\b(avec|de|a|un|une)\s[^.]*\d/.test(a)); });
+  // « dans le reste de la zone » / « dans l'ensemble de la zone » d'abord
+  phrases.sort((x, y) => (/(reste|ensemble) de la zone/.test(sansAcc(y)) ? 1 : 0) - (/(reste|ensemble) de la zone/.test(sansAcc(x)) ? 1 : 0));
   const regle = /doi(t|vent)|devront|seront|sera |minim|maxim|au moins|au plus|ne (peut|doit|pourra)|interdit|autoris|impose|obligatoire|soit |limitee?s? a|ne depass|n.excede|comprise? entre|est fixee/;
   const utiles = phrases.filter(s => { const a = sansAcc(s); return NUMU.test(a) || regle.test(a); });
   const gen = utiles.filter(s => !CONDITION.test(sansAcc(s))), cond = utiles.filter(s => CONDITION.test(sansAcc(s)));
@@ -609,11 +616,12 @@ function syntheseBloc(th, phrases) {
   let v = "";
   if (th === "voie" && /alignement/.test(G) && /retrait|recul/.test(G)) v = nGen ? `À l'alignement ou en retrait de ${nGen} minimum` : "À l'alignement ou en retrait (pas de distance imposée)";
   else if (th === "lim" && /(sur|en) limites?|sur (la|les|une) limite/.test(G)) v = nGen ? `En limite ou à ${nGen} minimum` : "En limite ou en retrait";
+  else if (gen.some(x => /\br\s*\+\s*\d/i.test(x))) { const s = gen.find(x => /\br\s*\+\s*\d/i.test(x)); v = s.match(/\bR\s*\+\s*\d+(?:\s*\+\s*(?:combles?|attique)(?:\s+am[ée]nag[ée]e?s)?)?/i)[0].replace(/\s+/g, "").replace(/^r/, "R") + " maximum"; const m = nGen && gen.find(x => nombre(x)); if (m) v += " · " + nombre(m) + qual(m); }
   else if (nGen) { const s = gen.find(x => nombre(x)); v = nGen + (nombre(s).includes(" à ") ? "" : qual(s)); }
-  else if (gen[0]) { const g = gen[0].replace(/[\s,;:]+$/, ""); v = g.length > 70 ? g.slice(0, 67) + "…" : g; }
+  else if (gen[0]) { const g = gen[0].replace(/[\s,;:]+$/, ""); v = g.length > 160 ? g.slice(0, 157) + "…" : g; }
   else if (cond.length) { const s = cond.find(x => nombre(x)) || cond[0]; v = (nombre(s) || s.slice(0, 60)) + " (cas particulier)"; }
   const nCond = cond.map(nombre).find(Boolean);
-  if (nCond && v && !v.includes(nCond)) v += ` · cas particulier : ${nCond}`;
+  if (nCond && v && (th === "voie" || th === "lim") && !v.includes(nCond)) v += ` · cas particulier : ${nCond}`;
   const court = s => { s = s.replace(/^[\s,;:–-]+|[\s,;:]+$/g, ""); s = s.charAt(0).toUpperCase() + s.slice(1); return s.length > 220 ? s.slice(0, 217) + "…" : s; };
   const lignes = [...gen.slice(0, 3).map(court), ...cond.slice(0, 3).map(s => "Cas particulier : " + court(s).replace(/^./, c => c.toLowerCase()))];
   return { v, lignes };
