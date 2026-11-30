@@ -8,8 +8,10 @@ if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.clo
 
 /* ---------- les cases (noms choisis par Manu, gardés sur le téléphone) ---------- */
 function lesCases() {
-  const noms = (typeof NOMS_CASES !== "undefined" ? NOMS_CASES : []).slice();
-  while (noms.length < 10) noms.push("");
+  const base = (typeof NOMS_CASES !== "undefined" ? NOMS_CASES : []);
+  let perso = []; try { perso = JSON.parse(localStorage.getItem("plu-cases-v1")) || []; } catch (e) {}
+  const noms = [];
+  for (let i = 0; i < Math.max(10, base.length, perso.length); i++) noms.push(perso[i] != null ? perso[i] : (base[i] || ""));
   return noms.map((t, i) => {
     const low = (t || "").toLowerCase();
     if (/abf|monument|historique|architecte/.test(low)) return { k: "abf", t, auto: "abf" };
@@ -71,12 +73,17 @@ $("sugg").addEventListener("click", e => {
 /* ---------- liste des dossiers ---------- */
 function renderList() {
   const a = load();
-  $("preview").innerHTML = lesCases().map((c, i) => `<li class="case"><div class="ch"><h3>${c.t ? esc(c.t) : `<span class="vide">Nom à venir</span>`}</h3></div><div class="body">&nbsp;</div></li>`).join("");
+  $("preview").innerHTML = lesCases().map((c, i) => `<li class="case"><div class="ch"><input class="nom" data-i="${i}" value="${esc(c.t)}" placeholder="Écris ici le nom de la case" aria-label="Nom de la case ${i + 1}" enterkeyhint="done"></div><div class="body">&nbsp;</div></li>`).join("");
   $("hist").hidden = !a.length;
   $("dl").innerHTML = a.length ? a.map(d => `<li data-id="${esc(d.id)}"><span><span class="z">${esc(d.zone?.libelle || "")}</span>${esc(d.titre)}</span><small>${esc(d.date)}</small></li>`).join("")
     : `<li style="cursor:default"><span>Aucun dossier pour l'instant. Tape une adresse ci-dessus.</span></li>`;
   $("ver").textContent = "Version " + APP_VERSION + " · " + a.length + " dossier(s) enregistré(s) sur ce téléphone, sans compte.";
 }
+$("preview").addEventListener("input", e => {
+  const i = e.target.dataset.i; if (i == null) return;
+  const n = lesCases().map(c => c.t); n[+i] = e.target.value;
+  try { localStorage.setItem("plu-cases-v1", JSON.stringify(n)); } catch (err) {}
+});
 $("dl").addEventListener("click", e => { const li = e.target.closest("li[data-id]"); if (li) location.hash = "d=" + li.dataset.id; });
 
 /* ---------- navigation ---------- */
