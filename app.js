@@ -8,7 +8,7 @@ if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.clo
 
 /* ---------- les cases (noms choisis par Manu, gardés sur le téléphone) ---------- */
 function lesCases() {
-  const noms = NOMS_CASES.slice();
+  const noms = (typeof NOMS_CASES !== "undefined" ? NOMS_CASES : []).slice();
   while (noms.length < 10) noms.push("");
   return noms.map((t, i) => {
     const low = (t || "").toLowerCase();
