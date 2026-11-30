@@ -538,7 +538,9 @@ function extraire(d, pages) {
   let n = 0;
   lesCases().filter(c => !c.auto && c.t).forEach(c => {
     const th = themeDe(c);
-    const b = SECTIONS[th] && sectionBloc(th, lignes, lib);
+    let b = SECTIONS[th] && sectionBloc(th, lignes, lib);
+    // garde-fou : le texte du paragraphe doit vraiment parler du sujet de la case, sinon on ne l'affiche pas
+    if (b && SUJET[th] && !SUJET[th].test(sansAcc(b.morceaux.map(m => m.t).join(" ").slice(0, 1500)))) b = null;
     if (b) {   // on a trouvé le paragraphe du règlement qui traite ce sujet : on le lit en entier
       const sy = syntheseBloc(th, b.phrases, lib);
       const old = d.cases[c.k] || {};
@@ -618,6 +620,18 @@ const SECTIONS = {
   men: /menuiserie|ouvertures|percements|aspect des facades|facades/,
   pluv: /eaux pluviales|gestion des eaux|eaux de pluie/,
   puis: /eaux pluviales|gestion des eaux|eaux de pluie/
+};
+const SUJET = {
+  voie: /voies?|emprises? publiques?|alignement/,
+  lim: /limites? separatives?|en limite|sur limite/,
+  haut: /hauteur|r\+\d|egout|faitage|acrotere/,
+  emp: /emprise au sol|coefficient/,
+  toit: /toiture|couverture|ardoise|tuile|pans?\b/,
+  pente: /pente|°|degres?/,
+  clo: /cloture|haie|grillage|mur/,
+  men: /menuiserie|fenetre|volet|ouverture|baie|teinte/,
+  pluv: /pluvial|eaux de pluie|infiltr|ruissel/,
+  puis: /pluvial|eaux de pluie|infiltr|ruissel/
 };
 const DEBUT_TITRE = /^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)?(lucarnes|implantation|hauteur|emprise|toitures?|couvertures?|aspect|clotures?|menuiseries?|ouvertures|percements|facades|gestion|eaux|traitement|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|article)/;
 const BRUIT = /^(plui\b|reglement (ecrit|de zone)|schema|illustration|page \d+|\d+\s*$)/;
