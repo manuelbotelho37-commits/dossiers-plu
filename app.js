@@ -123,10 +123,17 @@ function analyser(t) {
   return r;
 }
 function appliquerColle() {
-  const v = $("colle").value.trim();
-  if (/^https?:\/\/\S+$/i.test(v)) {   // le téléphone a collé le lien de l'image, pas l'image
-    $("trouve").hidden = false;
-    $("trouve").textContent = "Le téléphone a collé le lien de l'image, pas l'image. Fais plutôt une capture d'écran de la page, puis appuie sur le bouton Capture d'écran et choisis-la.";
+  const liens = $("colle").value.match(/https?:\/\/\S+\.(?:jpe?g|png|webp|gif|avif)(?:\?\S*)?/gi) || [];
+  if (liens.length) {   // le téléphone a collé le lien de l'image : on affiche l'image elle-même
+    let t = $("colle").value; liens.forEach(l => { t = t.replace(l, ""); ajouterLien(l); });
+    $("colle").value = t.trim();
+  }
+  const seul = $("colle").value.trim();
+  if (/^https?:\/\/\S+$/i.test(seul)) {   // un lien sans extension : on essaie de l'afficher comme image
+    const im = new Image(); im.referrerPolicy = "no-referrer";
+    im.onload = () => { if ($("colle").value.trim() === seul) { $("colle").value = ""; ajouterLien(seul); appliquerColle(); } };
+    im.onerror = () => { $("trouve").hidden = false; $("trouve").textContent = "Ce lien n'est pas une image. Fais une capture d'écran de la page, puis appuie sur le bouton Capture d'écran."; };
+    im.src = seul;
     return;
   }
   const r = analyser($("colle").value), bits = [];
@@ -141,7 +148,7 @@ function appliquerColle() {
 let caps = [], ocrEnCours = 0;
 function majEffacer() { $("effacer").hidden = !($("colle").value.trim() || caps.length); }
 function renderCaps() {
-  $("caps").innerHTML = caps.map((c, i) => `<figure><img src="${c}" alt="Capture ${i + 1}"><button type="button" data-x="${i}" aria-label="Enlever">×</button></figure>`).join("");
+  $("caps").innerHTML = caps.map((c, i) => `<figure><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"><button type="button" data-x="${i}" aria-label="Enlever">×</button></figure>`).join("");
   majEffacer();
 }
 $("caps").addEventListener("click", e => { const b = e.target.closest("[data-x]"); if (b) { caps.splice(+b.dataset.x, 1); renderCaps(); } });
@@ -177,9 +184,31 @@ async function ajouterCapture(blob) {
     const r = await Tesseract.recognize(url, "fra");
     const t = (r.data.text || "").trim();
     if (t) $("colle").value = ($("colle").value.trim() ? $("colle").value.trim() + "\n\n" : "") + t;
-  } catch (e) { $("trouve").textContent = "Je n'ai pas pu lire la capture (connexion ?). Elle est quand même gardée dans le dossier."; ocrEnCours--; return; }
+  } catch (e) { $("trouve").textContent = "Image ajoutée dans la case. Je n'ai pas pu lire son texte : tape l'adresse ci-dessous si besoin."; ocrEnCours--; return; }
   ocrEnCours--; if (!ocrEnCours) appliquerColle();
 }
+function ajouterLien(l) {
+  if (caps.includes(l)) return;
+  caps.push(l); renderCaps();
+  fetch(l, { mode: "cors" }).then(r => r.ok ? r.blob() : Promise.reject()).then(b => {   // si le site le permet, on lit aussi le texte de l'image
+    const i = caps.indexOf(l); if (i >= 0) { caps.splice(i, 1); renderCaps(); } ajouterCapture(b);
+  }).catch(() => {});
+}
+async function lirePartage() {
+  if (!/partage=1/.test(location.search) || !("caches" in window)) return;
+  history.replaceState(null, "", location.pathname + location.hash);
+  try {
+    const c = await caches.open("plu-partage");
+    for (const req of await c.keys()) {
+      const r = await c.match(req);
+      if (/partage-txt$/.test(req.url)) { const t = await r.text(); $("colle").value = ($("colle").value.trim() ? $("colle").value.trim() + "\n\n" : "") + t; appliquerColle(); }
+      else await ajouterCapture(await r.blob());
+      await c.delete(req);
+    }
+  } catch (e) {}
+  majEffacer();
+}
+lirePartage();
 $("capfile").addEventListener("change", async e => { for (const f of [...e.target.files]) await ajouterCapture(f); e.target.value = ""; });
 $("colle").addEventListener("paste", e => {
   const imgs = [...(e.clipboardData && e.clipboardData.items || [])].filter(x => x.type.startsWith("image/"));
@@ -359,7 +388,7 @@ function renderDos(d) {
   const z = d.zone;
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
-  if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<a href="${c}" target="_blank"><img src="${c}" alt="Capture ${i + 1}"></a>`).join("")}</div>`);
+  if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<a href="${c}" target="_blank" rel="noopener"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></a>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
   $("cases").innerHTML = lesCases().filter(c => c.t).map(c => {
