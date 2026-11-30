@@ -432,7 +432,7 @@ async function trouverPdf(d) {
 }
 /* vérifie que la zone retenue est bien celle du terrain (carte) et qu'elle a son chapitre dans le règlement */
 async function verifierZone(d) {
-  const lib = d.zone?.libelle; if (!lib) return;
+  if (!d.zone?.libelle) return;
   if (!d.zonesProches && d.pt) try {
     const [x, y] = d.pt, dx = 0.0034, dy = 0.0023;
     const sq = { type: "Polygon", coordinates: [[[x - dx, y - dy], [x + dx, y - dy], [x + dx, y + dy], [x - dx, y + dy], [x - dx, y - dy]].map(c => c.map(v => Math.round(v * 1e6) / 1e6))] };
@@ -440,9 +440,16 @@ async function verifierZone(d) {
     const vus = new Set(); d.zonesProches = [];
     near.forEach(f => { const l = f.properties.libelle; if (l && !vus.has(l)) { vus.add(l); d.zonesProches.push(ficheZone(f.properties)); } });
   } catch (e) {}
-  const surParcelle = d.zones && d.zones.find(z => z.libelle === lib);
+  const eq = (a, b) => (a || "").toLowerCase() === (b || "").toLowerCase();
+  const offi = [...(d.zones || []), ...(d.zonesProches || [])].find(z => eq(z.libelle, d.zone.libelle));
+  if (offi && offi.libelle !== d.zone.libelle) {   // « 1AUH » tapé -> « 1AUh » comme sur la carte
+    (d.steps || []).forEach(s => { if (s.txt === "Zone choisie par toi : " + d.zone.libelle) s.txt = "Zone choisie par toi : " + offi.libelle; });
+    d.zone.libelle = offi.libelle; if (d.zoneForcee) d.zoneForcee = offi.libelle;
+  }
+  const lib = d.zone.libelle;
+  const surParcelle = d.zones && d.zones.find(z => eq(z.libelle, lib));
   const auto = !d.zoneForcee;   // zone lue sur la carte au point du terrain
-  const proche = (d.zonesProches || []).some(z => z.libelle === lib);
+  const proche = (d.zonesProches || []).some(z => eq(z.libelle, lib));
   const carteOk = auto || surParcelle;
   const reglOk = !!d.zonePages;
   const pp = reglOk ? ` (pages ${d.zonePages.de} à ${d.zonePages.a})` : "";
@@ -459,6 +466,7 @@ function majLecture(id, t) {
 }
 async function lireReglement(d, data) {
   majLecture(d.id, "Lecture du règlement…");
+  d.steps = (d.steps || []).filter(x => !/^(R[èe]glement|Lecture du r)/.test(x.txt));   // pas d'anciennes lignes de lecture
   const s = step(d, "Lecture du règlement…", "run");
   try {
     if (!window.pdfjsLib) throw new Error("lecteur PDF non chargé");
@@ -727,12 +735,13 @@ function renderDos(d) {
     const x = d.cases[c.k] || {};
     const full = x.v || (x.cites && x.cites.length);
     return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? `<span class="st ${x.st === "f" ? "f" : "v"}">${x.st === "f" ? "Trouvé" : "À vérifier"}</span>` : ""}</div>
-     <div class="body"><input class="val" data-k="${c.k}" value="${esc(x.v)}" placeholder="À remplir" aria-label="${esc(c.t)}">
+     <div class="body"><textarea class="val" data-k="${c.k}" rows="1" placeholder="À remplir" aria-label="${esc(c.t)}">${esc(x.v)}</textarea>
      ${Array.isArray(x.syn) ? (x.syn.length ? `<ul class="syn">${x.syn.map(l => `<li>${grasNombres(esc(l))}</li>`).join("")}</ul>` : "") : x.syn ? `<p class="syn">${esc(x.syn)}</p>` : ""}
      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ""}
      ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => (q.ref.match(/(\d+)\s*$/) || [])[1]).filter(Boolean))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${esc(q.q).replace(/\n/g, "<br>")}</p>`).join("")}</div></details>` : ""}
      <textarea class="mine" data-n="${c.k}" rows="1" placeholder="Ma note">${esc(x.mine)}</textarea></div></li>`;
   }).join("");
+  document.querySelectorAll("#cases textarea.val").forEach(t => { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; });
   const pdf = safeUrl(d.pdf);
   $("pdf").hidden = !pdf; if (pdf) $("pdf").href = pdf;
   $("pdfpick").hidden = false;
@@ -851,9 +860,10 @@ $("sum").addEventListener("click", e => {
 });
 $("relire").addEventListener("click", async () => {
   const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (!d) return;
-  d.steps = (d.steps || []).filter(s => !/^R[èe]glement/.test(s.txt)); await lireReglement(d);
+  await lireReglement(d);
 });
 $("cases").addEventListener("input", e => {
+  if (e.target.matches("textarea.val")) { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; }
   const m = location.hash.match(/^#d=([\w-]+)/); if (!m) return;
   const d = getD(m[1]); if (!d) return;
   const k = e.target.dataset.k || e.target.dataset.n; if (!k) return;
