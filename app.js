@@ -324,6 +324,9 @@ function partsZones(parc, feats) {
   return [...par.values()].filter(x => x.n).sort((a, b) => b.n - a.n).map(x => ({ p: x.p, pct: Math.max(1, Math.round(100 * x.n / (tot || 1))) }));
 }
 async function remplir(d) {
+  enCours[d.id] = 1; try { await remplir0(d); } finally { delete enCours[d.id]; }
+}
+async function remplir0(d) {
   geomParcelle = null;
   d.steps = [];
   step(d, "Adresse : " + d.adresse, "ok");
@@ -459,7 +462,7 @@ async function verifierZone(d) {
   else d.verif = { ok: "non", txt: `✗ Non conforme : la zone ${lib} n'apparaît pas autour du terrain sur la carte du Géoportail.` };
   saveD(d);
 }
-const lecture = {};   // id du dossier -> texte d'avancement de la lecture
+const lecture = {}, verifEnCours = {}, enCours = {};   // id du dossier -> texte d'avancement de la lecture
 function majLecture(id, t) {
   lecture[id] = t;
   document.querySelectorAll("#relire3").forEach(b => { if (location.hash === "#d=" + id) { b.disabled = !!t && !/✓|!/.test(t); b.textContent = t || "↻ Refaire la synthèse du PLU"; } });
@@ -725,9 +728,14 @@ function renderDos(d) {
   else $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Règlement pas encore trouvé ou pas encore lu.</span><button class="ghost refaire" type="button" id="relire3" ${lecture[d.id] && !/✓|!/.test(lecture[d.id]) ? "disabled" : ""}>${esc(lecture[d.id] || "↻ Refaire la synthèse du PLU")}</button></div>`);
   if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<button type="button" class="capv" data-v="${i}"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></button>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
+  // anciennes lignes « en cours » restées d'une lecture interrompue : on les enlève
+  if (!lecture[d.id] && !enCours[d.id] && (d.steps || []).some(s => /^Lecture du r/.test(s.txt))) { d.steps = d.steps.filter(s => !/^Lecture du r/.test(s.txt)); saveD(d); }
+  // vérification de la zone faite tout de suite, sans relire le règlement
+  if (!d.verif && d.zone && d.zonePages && !verifEnCours[d.id]) { verifEnCours[d.id] = 1; verifierZone(d).then(() => { delete verifEnCours[d.id]; if (location.hash === "#d=" + d.id) renderDos(d); }); }
   let vz = false;
   $("steps").innerHTML = (d.steps || []).map(s => {
-    const zl = !vz && d.verif && d.zone && (s.txt === "Zone choisie par toi : " + d.zone.libelle || s.txt.startsWith("Zone " + d.zone.libelle + " :") || s.txt.startsWith("Zone " + d.zone.libelle + " ") || s.txt === "Zone " + d.zone.libelle);
+    const t = s.txt.toLowerCase(), zz = (d.zone?.libelle || "").toLowerCase();
+    const zl = !vz && d.verif && zz && (t === "zone choisie par toi : " + zz || t.startsWith("zone " + zz + " :") || t === "zone " + zz);
     if (zl) vz = true;
     return `<li class="${esc(s.cls)}">${esc(s.txt)}${zl ? ` <span class="verif ${esc(d.verif.ok)}">${esc(d.verif.txt)}</span>` : ""}</li>`;
   }).join("");
