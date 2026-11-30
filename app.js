@@ -656,7 +656,7 @@ function syntheseBloc(th, phrases, lib) {
   else if (gen[0]) { const g = gen[0].replace(/[\s,;:]+$/, ""); v = g.length > 160 ? g.slice(0, 157) + "…" : g; }
   else if (cond.length) { const s = cond.find(x => nombre(x)) || cond[0]; v = (nombre(s) || s.slice(0, 60)) + " (cas particulier)"; }
   const nCond = cond.map(nombre).find(Boolean);
-  if (nCond && v && (th === "voie" || th === "lim") && !v.includes(nCond)) v += ` · cas particulier : ${nCond}`;
+  if (nCond && v && th === "voie" && !v.includes(nCond)) v += ` · cas particulier : ${nCond}`;
   const court = s => { s = s.replace(/^[\s,;:–-]+|[\s,;:]+$/g, ""); s = s.charAt(0).toUpperCase() + s.slice(1); return s.length > 220 ? s.slice(0, 217) + "…" : s; };
   const lignes = [...gen.slice(0, 3).map(court), ...cond.slice(0, 3).map(s => "Cas particulier : " + court(s).replace(/^./, c => c.toLowerCase()))];
   return { v, lignes };
@@ -788,10 +788,9 @@ function renderDos(d) {
     const full = x.v || (x.cites && x.cites.length);
     return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? (x.valide ? `<span class="st f">Vérifié par toi ✓</span>` : x.ctrl && x.ctrl.ok ? `<span class="st f">Contrôlé ✓</span>` : `<span class="st v">À relire</span>`) : ""}</div>
      <div class="body"><textarea class="val" data-k="${c.k}" rows="1" placeholder="À remplir" aria-label="${esc(c.t)}">${esc(x.v)}</textarea>
-     ${Array.isArray(x.syn) ? (x.syn.length ? `<ul class="syn">${x.syn.map(l => `<li>${grasNombres(esc(l))}</li>`).join("")}</ul>` : "") : x.syn ? `<p class="syn">${esc(x.syn)}</p>` : ""}
      ${x.ctrl ? `<ul class="ctrl">${x.ctrl.l.map(t => `<li class="${/^✓/.test(t) ? "ok" : /^✗/.test(t) ? "ko" : "av"}">${esc(t)}</li>`).join("")}</ul>` : ""}
      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ""}
-     ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => (q.ref.match(/(\d+)\s*$/) || [])[1]).filter(Boolean))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${esc(q.q).replace(/\n/g, "<br>")}</p>`).join("")}</div></details>` : ""}
+     ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => (q.ref.match(/(\d+)\s*$/) || [])[1]).filter(Boolean))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${grasNombres(esc(q.q)).replace(/\n/g, "<br>")}</p>`).join("")}</div></details>` : ""}
      ${full ? `<button type="button" class="valide ${x.valide ? "on" : ""}" data-valide="${c.k}">${x.valide ? "✓ Vérifié par toi (appuie pour annuler)" : "J'ai relu le texte du PLU : c'est bon"}</button>` : ""}
      <textarea class="mine" data-n="${c.k}" rows="1" placeholder="Ma note">${esc(x.mine)}</textarea></div></li>`;
   }).join("");
