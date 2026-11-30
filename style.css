@@ -111,3 +111,4 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .visu-in{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;-webkit-overflow-scrolling:touch}
 .visu-in img{max-width:100%;height:auto;display:block;margin:auto;cursor:zoom-in}
 .visu-in img.zoom{max-width:none;width:250%;cursor:zoom-out;margin:0}
+ul.syn{margin:8px 0 0;padding-left:18px;font-size:15px;line-height:1.45;display:grid;gap:4px}ul.syn b{color:var(--q)}

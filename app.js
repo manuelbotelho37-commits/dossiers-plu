@@ -457,8 +457,9 @@ function extraire(d, pages) {
   const Z = "(?:zones?|Zones?|ZONES?)\\s+";
   const reArt = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*\\d`, "i");
   // 1) en-têtes de chapitre ou bandeau « Zone A » en haut des pages de la zone
-  const reTitre = new RegExp(`(dispositions\\s+applicables|r[eè]glement\\s+(de\\s+la|des)|chapitre|titre|caract[eè]re)[^\\n]{0,60}${Z}${P}\\b(?![-\\w])`, "i");
-  const reBandeau = new RegExp(`${Z}${P}\\b(?![-\\w])`);
+  const NOMS = `(?:${[...new Set([lib.replace(/[^\w]/g, ""), P])].join("|")})`;
+  const reTitre = new RegExp(`(dispositions\\s+applicables|r[eè]glement\\s+(de\\s+la|des|de)|chapitre|titre|caract[eè]re)[^\\n]{0,60}${Z}${NOMS}(?![-\\w])`, "i");
+  const reBandeau = new RegExp(`${Z}${NOMS}(?![-\\w])`, "i");
   const tete = pages.map((t, i) => (reTitre.test(t) || reBandeau.test(t.slice(0, 160))) ? i : -1).filter(i => i >= 0);
   // 2) articles « A 6 », « Article A 7 »…
   const arts = pages.map((t, i) => reArt.test(t) ? i : -1).filter(i => i >= 0);
@@ -471,8 +472,19 @@ function extraire(d, pages) {
   const reLib = lib !== parent ? new RegExp(`\\b${lib.replace(/[^\w]/g, "")}\\b`) : null;
   const phrases = [];
   for (let i = lo; i <= hi; i++) pages[i].split(/(?<=[.;])\s+(?=[A-ZÀ-Ý«•\-])|\n\s*\n/).forEach(t => { t = t.replace(/\s+/g, " ").trim(); if (t.length > 30) phrases.push({ t, p: i + 1 }); });
+  const lignes = [];
+  for (let i = lo; i <= hi; i++) pages[i].split("\n").forEach(l => { l = l.replace(/\s+/g, " ").trim(); if (l) lignes.push({ l, p: i + 1 }); });
   let n = 0;
   lesCases().filter(c => !c.auto && c.t).forEach(c => {
+    const th = themeDe(c);
+    const b = SECTIONS[th] && sectionBloc(th, lignes, lib);
+    if (b) {   // on a trouvé le paragraphe du règlement qui traite ce sujet : on le lit en entier
+      const sy = syntheseBloc(th, b.phrases);
+      const old = d.cases[c.k] || {};
+      d.cases[c.k] = { v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.lignes, st: "v",
+        cites: b.morceaux.map(m => ({ ref: (m === b.morceaux[0] ? b.titre + " — " : "") + "page " + m.p, q: m.t })) };
+      n++; return;
+    }
     let ap = -1;
     if (c.art) { const r = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*${c.art}\\b`, "i"); for (let i = lo; i <= hi; i++) if (r.test(pages[i])) { ap = i + 1; break; } }
     const sc = phrases.map(ph => {
@@ -491,6 +503,76 @@ function extraire(d, pages) {
     n++;
   });
   return n;
+}
+
+function grasNombres(h) { return h.replace(/(\d+(?:[.,]\d+)?\s?(?:m²|m|mètres?|%|°|cm))(?![\w²])/g, "<b>$1</b>"); }
+/* ---------- lecture par paragraphe : titre « Implantation … par rapport aux voies » puis tout son texte ---------- */
+const SECTIONS = {
+  voie: /par rapport aux voies|par rapport aux emprises publiques|alignement des voies/,
+  lim: /limites? separatives?/,
+  haut: /hauteur/,
+  emp: /emprise au sol/,
+  toit: /toiture|couverture/,
+  clo: /cloture/,
+  men: /menuiserie|ouvertures|percements|aspect des facades|facades/,
+  pluv: /eaux pluviales|gestion des eaux|eaux de pluie/
+};
+const DEBUT_TITRE = /^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*)?(implantation|hauteur|emprise|toitures?|couvertures?|aspect|clotures?|menuiseries?|ouvertures|percements|facades|gestion|eaux|traitement|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|article)/;
+const BRUIT = /^(plui\b|reglement (ecrit|de zone)|schema|illustration|page \d+|\d+\s*$)/;
+function estTitre(a) { return a.length >= 6 && a.length <= 150 && DEBUT_TITRE.test(a) && !/[;,]$/.test(a); }
+function sectionBloc(th, lignes, lib) {
+  const L = sansAcc(lib).replace(/\s/g, "");
+  let best = null;
+  lignes.forEach((x, i) => {
+    const a = sansAcc(x.l);
+    if (!estTitre(a) || !SECTIONS[th].test(a)) return;
+    const sect = a.match(/(?<!hors\s)secteurs?\s+([0-9a-z ]{2,12}?)(?=\)|$|\s(?:et|ou)\b)/);
+    if (sect && sect[1].replace(/\s/g, "") !== L) return;   // paragraphe d'un autre secteur
+    let v = 1 + (a.includes(L) ? 3 : 0) + (/hors secteur/.test(a) ? 2 : 0) + (/^implantation|^hauteur|^emprise/.test(a) ? 1 : 0);
+    if (!best || v > best.v) best = { i, v };
+  });
+  if (!best) return null;
+  const h = lignes[best.i], corps = [];
+  for (let k = best.i + 1; k < lignes.length && corps.length < 60; k++) {
+    const a = sansAcc(lignes[k].l);
+    if (/^\d?[a-z]{1,4}\s?\.\s?\d/.test(a) || /^(chapitre|titre)\b/.test(a)) break;
+    if (estTitre(a) && Object.values(SECTIONS).concat([/^\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d/, /^(article|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques)/]).some(r => r.test(a))) break;
+    if (BRUIT.test(a)) continue;
+    corps.push(lignes[k]);
+  }
+  if (!corps.length) return null;
+  const texte = corps.map(x => x.l).join(" ").replace(/\s+/g, " ");
+  const phrases = texte.split(/(?<=[.;:])\s+(?=[A-ZÀ-Ýa-zà-ÿ•▪●-])|\s*[•▪●]\s*|\s+[-–]\s+(?=[a-zà-ÿA-Z])/).map(s => s.trim()).filter(s => s.length > 8);
+  const morceaux = [];   // texte du PLU découpé par page
+  corps.forEach(x => { const m = morceaux[morceaux.length - 1]; if (m && m.p === x.p) m.t += " " + x.l; else morceaux.push({ p: x.p, t: x.l }); });
+  let total = 0; morceaux.forEach(m => { m.t = m.t.replace(/\s+/g, " ").replace(/\s*([•▪●])\s*/g, "\n$1 "); });
+  const garde = morceaux.filter(m => (total += m.t.length) < 2200 || m === morceaux[0]);
+  return { titre: h.l.replace(/\s+/g, " "), p: h.p, phrases, morceaux: garde };
+}
+const CONDITION = /secteurs? concern|le long d|dans le cas|en cas d|pour les |sauf |lorsqu|toutefois|a l.exception|annexe|piscine|abris? de jardin|veranda|extension|cas particulier|par exception|derogation/;
+function nombre(m) {
+  const n = sansAcc(m).match(NUMU); if (!n) return "";
+  const u = n[3].replace(/^metres?$/, "m").replace(/^degres?$/, "°").replace(/^m2$/, "m²");
+  return (n[1] ? n[1] + " à " : "") + n[2].replace(/\s/g, "") + (/^[°%]$/.test(u) ? "" : " ") + u;
+}
+function syntheseBloc(th, phrases) {
+  const regle = /doi(t|vent)|devront|seront|sera |minim|maxim|au moins|au plus|ne (peut|doit|pourra)|interdit|autoris|impose|obligatoire|soit |limitee?s? a|ne depass|n.excede|comprise? entre|est fixee/;
+  const utiles = phrases.filter(s => { const a = sansAcc(s); return NUMU.test(a) || regle.test(a); });
+  const gen = utiles.filter(s => !CONDITION.test(sansAcc(s))), cond = utiles.filter(s => CONDITION.test(sansAcc(s)));
+  const G = sansAcc(gen.join(" "));
+  const nGen = gen.map(nombre).find(Boolean) || "";
+  const qual = s => { const a = sansAcc(s); return /minim|au moins|superieur/.test(a) ? " minimum" : /maxim|au plus|depass|excede|inferieur|limitee?s? a/.test(a) ? " maximum" : ""; };
+  let v = "";
+  if (th === "voie" && /alignement/.test(G) && /retrait|recul/.test(G)) v = nGen ? `À l'alignement ou en retrait de ${nGen} minimum` : "À l'alignement ou en retrait (pas de distance imposée)";
+  else if (th === "lim" && /(sur|en) limites?|sur (la|les|une) limite/.test(G)) v = nGen ? `En limite ou à ${nGen} minimum` : "En limite ou en retrait";
+  else if (nGen) { const s = gen.find(x => nombre(x)); v = nGen + (nombre(s).includes(" à ") ? "" : qual(s)); }
+  else if (gen[0]) { const g = gen[0].replace(/[\s,;:]+$/, ""); v = g.length > 70 ? g.slice(0, 67) + "…" : g; }
+  else if (cond.length) { const s = cond.find(x => nombre(x)) || cond[0]; v = (nombre(s) || s.slice(0, 60)) + " (cas particulier)"; }
+  const nCond = cond.map(nombre).find(Boolean);
+  if (nCond && v && !v.includes(nCond)) v += ` · cas particulier : ${nCond}`;
+  const court = s => { s = s.replace(/^[\s,;:–-]+|[\s,;:]+$/g, ""); s = s.charAt(0).toUpperCase() + s.slice(1); return s.length > 220 ? s.slice(0, 217) + "…" : s; };
+  const lignes = [...gen.slice(0, 3).map(court), ...cond.slice(0, 3).map(s => "Cas particulier : " + court(s).replace(/^./, c => c.toLowerCase()))];
+  return { v, lignes };
 }
 
 /* ---------- synthèse d'une case : le chiffre d'abord, puis une phrase courte ---------- */
@@ -607,9 +689,9 @@ function renderDos(d) {
     const full = x.v || (x.cites && x.cites.length);
     return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? `<span class="st ${x.st === "f" ? "f" : "v"}">${x.st === "f" ? "Trouvé" : "À vérifier"}</span>` : ""}</div>
      <div class="body"><input class="val" data-k="${c.k}" value="${esc(x.v)}" placeholder="À remplir" aria-label="${esc(c.t)}">
-     ${x.syn ? `<p class="syn">${esc(x.syn)}</p>` : ""}
+     ${Array.isArray(x.syn) ? (x.syn.length ? `<ul class="syn">${x.syn.map(l => `<li>${grasNombres(esc(l))}</li>`).join("")}</ul>` : "") : x.syn ? `<p class="syn">${esc(x.syn)}</p>` : ""}
      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ""}
-     ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => q.ref.replace(/\D+/g, "")))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${esc(q.q)}</p>`).join("")}</div></details>` : ""}
+     ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => (q.ref.match(/(\d+)\s*$/) || [])[1]).filter(Boolean))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${esc(q.q).replace(/\n/g, "<br>")}</p>`).join("")}</div></details>` : ""}
      <textarea class="mine" data-n="${c.k}" rows="1" placeholder="Ma note">${esc(x.mine)}</textarea></div></li>`;
   }).join("");
   const pdf = safeUrl(d.pdf);
