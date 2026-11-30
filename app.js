@@ -425,9 +425,9 @@ async function autos(d) {
   try {
     const ll = d.pt[0] + "," + d.pt[1];
     const out = [];
-    try { const r = await getJSON("https://georisques.gouv.fr/api/v1/rga?latlon=" + ll); if (r.exposition) out.push("Argiles : " + r.exposition.toLowerCase()); } catch (e) {}
+    try { const r = await getJSON("https://www.georisques.gouv.fr/api/v1/rga?latlon=" + ll); if (r.exposition) out.push("Argiles : " + r.exposition.toLowerCase()); } catch (e) {}
     try {
-      const r = await getJSON("https://georisques.gouv.fr/api/v1/gaspar/risques?latlon=" + ll);
+      const r = await getJSON("https://www.georisques.gouv.fr/api/v1/gaspar/risques?latlon=" + ll);
       const det = r.data?.[0]?.risques_detail || [];
       det.forEach(x => x.libelle_risque_long && out.push(x.libelle_risque_long));
     } catch (e) {}
@@ -473,7 +473,8 @@ async function verifierZone(d) {
   const carteOk = auto || surParcelle;
   const reglOk = !!d.zonePages;
   const pp = reglOk ? ` (pages ${d.zonePages.de} à ${d.zonePages.a})` : "";
-  if (carteOk && reglOk) d.verif = { ok: "oui", txt: `✓ Vérifié et conforme : zone ${lib} sur la carte du Géoportail${surParcelle ? ` (${surParcelle.pct} % de la parcelle)` : ""} et dans le règlement${pp}` };
+  if (auto && !d.parcelle && !surParcelle && reglOk) d.verif = { ok: "presque", txt: `⚠ À vérifier : la zone ${lib} est celle du point de l'adresse (souvent sur la rue), pas d'un terrain précis${pp}. Donne la section et le n° de parcelle du lot pour confirmer la zone.` };
+  else if (carteOk && reglOk) d.verif = { ok: "oui", txt: `✓ Vérifié et conforme : zone ${lib} sur la carte du Géoportail${surParcelle ? ` (${surParcelle.pct} % de la parcelle)` : ""} et dans le règlement${pp}` };
   else if (proche && reglOk) d.verif = { ok: "presque", txt: `⚠ À vérifier : la zone ${lib} existe bien dans le règlement${pp} et juste à côté du terrain sur la carte, mais pas sur la parcelle ${d.parcelle ? d.parcelle.section + " " + d.parcelle.numero : ""} trouvée. Donne le n° de parcelle du lot pour confirmer.` };
   else if (!reglOk) d.verif = { ok: "non", txt: `✗ Non conforme : je ne trouve pas de chapitre « zone ${lib} » dans le règlement. Vérifie le nom de la zone.` };
   else d.verif = { ok: "non", txt: `✗ Non conforme : la zone ${lib} n'apparaît pas autour du terrain sur la carte du Géoportail.` };
@@ -536,7 +537,7 @@ function extraire(d, pages) {
   const texteZone = pages.slice(lo, hi + 1).join(" ");
   // dispositions communes (Titre I) : avant le premier chapitre de zone, sommaire exclu
   const lignesCommunes = [];
-  const premZone = pages.findIndex((t, i) => i >= 2 && i < lo && (t.match(/dispositions applicables (a|aux) (la |les )?zones?/gi) || []).length >= 1 && (t.match(/dispositions applicables (a|aux) (la |les )?zones?/gi) || []).length <= 3);
+  const premZone = pages.findIndex((t, i) => i >= 2 && (t.match(/dispositions applicables (a|aux) (la |les )?zones?/gi) || []).length >= 1 && (t.match(/dispositions applicables (a|aux) (la |les )?zones?/gi) || []).length <= 3);
   for (let i = 0; i < (premZone > 0 ? premZone : 0); i++) { if ((pages[i].match(/dispositions applicables/gi) || []).length > 3) continue; pages[i].split("\n").forEach(l => { l = l.replace(/\s+/g, " ").trim(); if (l) lignesCommunes.push({ l, p: i + 1 }); }); }
   const lignes = [];
   for (let i = lo; i <= hi; i++) pages[i].split("\n").forEach(l => { l = l.replace(/\s+/g, " ").trim(); if (l) lignes.push({ l, p: i + 1 }); });
@@ -651,6 +652,7 @@ function controle(sy, b, lib) {
   const ecarte = sy.src && /reste de la zone|hors (du |le )?(sous-)?secteur/.test(sansAcc(sy.src));
   if (L && autres.length && !ecarte) { ok = false; l.push(`⚠ Le paragraphe parle aussi du secteur ${autres.join(", ").toUpperCase().replace(/(\d?[A-Z]+)H/g, "$1h")} : vérifie que ton terrain n'y est pas`); }
   const gen = sy.lignes.filter(x => !/^Cas particulier/.test(x));
+  if (sy.avert) { ok = false; l.push("⚠ " + sy.avert); }
   if (sy.clo) return { ok, l: l.concat(["✓ Hauteurs reprises une par une, selon le type de clôture"]) };
   const nb = new Set(gen.flatMap(x => sansAcc(x).match(/\d+(?:[.,]\d+)?\s?(?:m|%|°)\b/g) || []).map(x => x.replace(/\s/g, "")));
   if (nb.size > 1) { ok = false; l.push(`⚠ Plusieurs valeurs dans la règle (${[...nb].join(", ")}) : vérifie laquelle s'applique`); }
@@ -713,6 +715,7 @@ function sectionBloc(th, lignes, lib) {
     const a = recolle(sansAcc(lignes[k].l));
     if (/^\d?[a-z]{1,4}\s?\.\s?\d/.test(a) || /^(chapitre|titre)\b/.test(a)) break;
     if (/^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+\s*[-–.]\s*)?caracteristiques\b|\b\d\s*-\s*(volumetrie|qualite|traitement|stationnement|equipements)/.test(a)) break;
+    if (a.length > 20 && a.startsWith(sansAcc(h.l).slice(0, 60))) continue;   // même titre répété sous un schéma : le paragraphe continue
     const a2 = a.replace(/^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)/, "");
     // titre numéroté « 6. Lucarnes et châssis de toiture » : fin du paragraphe (mais pas « 1. Pour les constructions… »)
     if (/^\d{1,2}\s*[.)]\s*[A-ZÀ-Ý][^.;:]{2,70}$/.test(lignes[k].l.trim()) && !/^\d+\s*[.)]\s*pour les/.test(a)) break;
@@ -798,9 +801,18 @@ function syntheseBloc(th, phrases, lib) {
   const G = sansAcc(gen.join(" "));
   const nGen = gen.map(nombre).find(Boolean) || "";
   const qual = s => { const a = sansAcc(s); return /minim|au moins|superieur/.test(a) ? " minimum" : /maxim|au plus|depass|excede|inferieur|limitee?s? a/.test(a) ? " maximum" : ""; };
-  let v = "";
-  if (th === "voie" && /alignement/.test(G) && /retrait|recul/.test(G)) v = nGen ? `À l'alignement ou en retrait de ${nGen} minimum` : "À l'alignement ou en retrait (pas de distance imposée)";
-  else if (th === "lim" && /(sur|en) limites?|sur (la|les|une) limite/.test(G)) v = nGen ? `En limite ou à ${nGen} minimum` : "En limite ou en retrait";
+  let v = "", avert = "";
+  // distance de recul « sûre » : le chiffre suit « recul / retrait / distance / marge », pas « façade / pignon / longueur… de 4 m »
+  const recul = (() => { for (const s of utiles) { const a = sansAcc(s); const re = new RegExp(NUMU.source, "gi"); let m;
+      while ((m = re.exec(a))) { const avant = a.slice(Math.max(0, m.index - 60), m.index); const proche = avant.slice(-30);
+        if (/recul|retrait|distance|marge|eloign/.test(avant) && !/facade|pignon|longueur|retour|largeur|hauteur|lineaire|superficie|surface/.test(proche) && !/axe des routes|routes? departementales?|route nationale/.test(a)) return nombre(m[0]); } } return ""; })();
+  const soits = brut.map(s => s.trim().replace(/^[-–•▪●]\s*/, "")).filter(s => /^soit\b/i.test(s)).map(s => s.replace(/\s*\(.*$/, "").replace(/\s+(dans le cas|lorsque|sauf)\b.*$/i, "").replace(/[\s,;:.]+$/, ""));
+  if (th === "voie" && soits.length >= 2 && !/^soit (sur|en) limite/i.test(soits[0])) { v = soits.map(s => s.length > 90 ? s.slice(0, 87) + "…" : s).join(" · "); avert = "Règle à plusieurs cas (alignement partiel, distances…) : lis le texte en dessous"; }
+  else if (th === "voie" && /alignement/.test(G) && /soit[^.]{0,80}alignement[^.]{0,120}soit en retrait|alignement ou en retrait/.test(G)) v = recul ? `À l'alignement ou en retrait de ${recul} minimum` : "À l'alignement ou en retrait (pas de distance imposée)";
+  else if (th === "lim" && /(doi(t|vent)|devront) etre implantee?s? sur (au moins )?une limite/.test(G)) v = "Sur au moins une limite séparative (obligatoire)" + (recul ? ` · ailleurs, retrait de ${recul} minimum` : "");
+  else if (th === "lim" && /soit sur limite|soit en limite|en limite ou|sur limite[^.]{0,60}soit en retrait/.test(sansAcc(brut.join(" ")))) v = recul ? `En limite ou à ${recul} minimum` : "En limite ou en retrait";
+  else if ((th === "voie" || th === "lim") && recul) v = `Retrait de ${recul} minimum`;
+  else if (th === "voie" || th === "lim") { const g = (gen[0] || "").replace(/[\s,;:]+$/, ""); v = g.length > 200 ? g.slice(0, 197) + "…" : g; avert = "Pas de distance claire : lis le texte en dessous"; }
   else if (th === "clo" && clotures(brut)) { v = clotures(brut); const ex = brut.find(s => /cependant autorisee|toutefois/.test(sansAcc(s)) && NUMU.test(sansAcc(s))); if (ex) v += ` · cas particulier : ${nombre(ex)} (voir le texte)`; }
   else if (th === "toit" && gen.some(x => /materiau|ardoise|tuile/.test(sansAcc(x)))) {
     // la phrase qui nomme les matériaux (ardoise, tuile…) passe avant les généralités sur l'« aspect satisfaisant »
@@ -818,7 +830,9 @@ function syntheseBloc(th, phrases, lib) {
   else if (gen[0]) { const g = gen[0].replace(/[\s,;:]+$/, ""); v = g.length > 160 ? g.slice(0, 157) + "…" : g; }
   else if (cond.length) { const s = cond.find(x => nombre(x)) || cond[0]; v = (nombre(s) || s.slice(0, 60)) + " (cas particulier)"; }
   const nCond = cond.map(nombre).find(Boolean);
-  if (nCond && v && th === "voie" && !v.includes(nCond)) v += ` · cas particulier : ${nCond}`;
+  const nCondR = (() => { for (const s of cond) { const a = sansAcc(s); const re = new RegExp(NUMU.source, "gi"); let m;
+      while ((m = re.exec(a))) { const avant = a.slice(Math.max(0, m.index - 60), m.index); if (/recul|retrait|distance|marge/.test(avant) && !/facade|pignon|longueur|retour|largeur|hauteur/.test(avant.slice(-30))) return nombre(m[0]); } } return ""; })();
+  if (nCondR && v && th === "voie" && !avert && !v.includes(nCondR)) v += ` · cas particulier : ${nCondR}`;
   const court = s => { s = s.replace(/^[\s,;:–-]+|[\s,;:]+$/g, ""); s = s.charAt(0).toUpperCase() + s.slice(1); return s.length > 220 ? s.slice(0, 217) + "…" : s; };
   const lignes = [...gen.slice(0, 3).map(court), ...cond.slice(0, 3).map(s => "Cas particulier : " + court(s).replace(/^./, c => c.toLowerCase()))];
   // phrases qui portent la règle : surlignées en vert dans le texte du PLU
@@ -828,7 +842,7 @@ function syntheseBloc(th, phrases, lib) {
   if (th === "men") cles = brut.filter(s => /couleur|teinte|pvc|\bbois|\balu|colore|coffre/.test(sansAcc(s)));
   if (th === "clo") cles = brut.filter(s => /hauteur (maximale|totale)|ne pouvant exceder|lotissement/.test(sansAcc(s)) && !/soutenement|piliers/.test(sansAcc(s)));
   const src = gen.find(x => v && (x.includes(v.replace(/ maximum| minimum/g, "")) || /\br\s*\+\s*\d/i.test(x) && /R\+/.test(v))) || "";
-  return { v, lignes, cles: cles.slice(0, 10), src, clo: th === "clo" && /^(Sur rue|En limite)/.test(v) };
+  return { v, lignes, cles: cles.slice(0, 10), src, avert, clo: th === "clo" && /^(Sur rue|En limite)/.test(v) };
 }
 
 /* ---------- synthèse d'une case : le chiffre d'abord, puis une phrase courte ---------- */
