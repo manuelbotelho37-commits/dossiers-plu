@@ -525,8 +525,9 @@ function extraire(d, pages) {
     if (b) {   // on a trouvé le paragraphe du règlement qui traite ce sujet : on le lit en entier
       const sy = syntheseBloc(th, b.phrases, lib);
       const old = d.cases[c.k] || {};
-      d.cases[c.k] = { v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.lignes, st: "v",
+      d.cases[c.k] = { valide: old.valide && (old.edit || old.v === sy.v), v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.lignes, st: "v",
         cites: b.morceaux.map(m => ({ ref: (m === b.morceaux[0] ? b.titre + " — " : "") + "page " + m.p, q: m.t })) };
+      d.cases[c.k].ctrl = controle(sy, b, lib);
       n++; return;
     }
     let ap = -1;
@@ -542,7 +543,8 @@ function extraire(d, pages) {
     const sy = synthese(c, sc);
     sc.sort((a, b) => a.p - b.p);
     const old = d.cases[c.k] || {};
-    d.cases[c.k] = { v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, syn: sy.s, st: "v",
+    d.cases[c.k] = { v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.s, st: "v",
+      ctrl: { ok: false, l: ["⚠ Pas de paragraphe titré pour ce sujet dans la zone : phrases trouvées par mots-clés, à relire"] },
       cites: sc.map(x => ({ ref: "Règlement, page " + x.p, q: x.t.length > 600 ? x.t.slice(0, 600) + " […]" : x.t })) };
     n++;
   });
@@ -550,6 +552,28 @@ function extraire(d, pages) {
 }
 
 function grasNombres(h) { return h.replace(/(\d+(?:[.,]\d+)?\s?(?:m²|m|mètres?|%|°|cm))(?![\w²])/g, "<b>$1</b>"); }
+/* contrôle automatique d'une case : la réponse doit se retrouver mot pour mot dans le texte de la bonne zone */
+function controle(sy, b, lib) {
+  const l = [], L = sansAcc(lib || "").replace(/\s/g, "");
+  const tout = sansAcc(b.morceaux.map(m => m.t).join(" ")).replace(/\s+/g, "");
+  const titre = sansAcc(b.titre).replace(/\s+/g, "");
+  let ok = true;
+  if (L && titre.includes(L)) l.push(`✓ Paragraphe de la zone ${lib} (page ${b.p})`);
+  else l.push(`✓ Paragraphe trouvé dans les pages de la zone ${lib} (page ${b.p})`);
+  const chiffres = (sy.v.match(/R\+\d+(\+\w+)?|\d+(?:[.,]\d+)?/gi) || []).map(x => sansAcc(x).replace(/\s/g, ""));
+  if (chiffres.length) {
+    const manque = chiffres.filter(x => !tout.includes(x) && !tout.includes(x.replace(",", ".")));
+    if (manque.length) { ok = false; l.push(`✗ ${manque.join(", ")} introuvable tel quel dans le texte : à relire`); }
+    else l.push(`✓ ${chiffres.length > 1 ? "Valeurs retrouvées" : "Valeur retrouvée"} mot pour mot dans le texte du PLU`);
+  } else if (sy.v) l.push("✓ Règle recopiée du texte du PLU");
+  else { ok = false; l.push("✗ Pas de règle claire trouvée : lis le texte du PLU"); }
+  const autres = [...new Set((sansAcc(b.morceaux.map(m => m.t).join(" ")).match(new RegExp(L + "\\s?([a-z]{1,4})\\b", "g")) || []))].filter(x => x.replace(/\s/g, "") !== L);
+  if (L && autres.length) { ok = false; l.push(`⚠ Le paragraphe parle aussi du secteur ${autres.join(", ").toUpperCase().replace(/(\d?[A-Z]+)H/g, "$1h")} : vérifie que ton terrain n'y est pas`); }
+  const gen = sy.lignes.filter(x => !/^Cas particulier/.test(x));
+  const nb = new Set(gen.flatMap(x => sansAcc(x).match(/\d+(?:[.,]\d+)?\s?(?:m|%|°)\b/g) || []).map(x => x.replace(/\s/g, "")));
+  if (nb.size > 1) { ok = false; l.push(`⚠ Plusieurs valeurs dans la règle (${[...nb].join(", ")}) : vérifie laquelle s'applique`); }
+  return { ok, l };
+}
 /* ---------- lecture par paragraphe : titre « Implantation … par rapport aux voies » puis tout son texte ---------- */
 const SECTIONS = {
   voie: /par rapport aux voies|par rapport aux emprises publiques|alignement des voies/,
@@ -750,11 +774,13 @@ function renderDos(d) {
   $("cases").innerHTML = lesCases().filter(c => c.t).map(c => {
     const x = d.cases[c.k] || {};
     const full = x.v || (x.cites && x.cites.length);
-    return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? `<span class="st ${x.st === "f" ? "f" : "v"}">${x.st === "f" ? "Trouvé" : "À vérifier"}</span>` : ""}</div>
+    return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? (x.valide ? `<span class="st f">Vérifié par toi ✓</span>` : x.ctrl && x.ctrl.ok ? `<span class="st f">Contrôlé ✓</span>` : `<span class="st v">À relire</span>`) : ""}</div>
      <div class="body"><textarea class="val" data-k="${c.k}" rows="1" placeholder="À remplir" aria-label="${esc(c.t)}">${esc(x.v)}</textarea>
      ${Array.isArray(x.syn) ? (x.syn.length ? `<ul class="syn">${x.syn.map(l => `<li>${grasNombres(esc(l))}</li>`).join("")}</ul>` : "") : x.syn ? `<p class="syn">${esc(x.syn)}</p>` : ""}
+     ${x.ctrl ? `<ul class="ctrl">${x.ctrl.l.map(t => `<li class="${/^✓/.test(t) ? "ok" : /^✗/.test(t) ? "ko" : "av"}">${esc(t)}</li>`).join("")}</ul>` : ""}
      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ""}
      ${x.cites && x.cites.length ? `<details open><summary>Texte du PLU (page${x.cites.length > 1 ? "s" : ""} ${[...new Set(x.cites.map(q => (q.ref.match(/(\d+)\s*$/) || [])[1]).filter(Boolean))].join(", ")})</summary><div class="plu">${x.cites.map(q => `<span class="ref">${esc(q.ref)}</span><p class="cit">${esc(q.q).replace(/\n/g, "<br>")}</p>`).join("")}</div></details>` : ""}
+     ${full ? `<button type="button" class="valide ${x.valide ? "on" : ""}" data-valide="${c.k}">${x.valide ? "✓ Vérifié par toi (appuie pour annuler)" : "J'ai relu le texte du PLU : c'est bon"}</button>` : ""}
      <textarea class="mine" data-n="${c.k}" rows="1" placeholder="Ma note">${esc(x.mine)}</textarea></div></li>`;
   }).join("");
   document.querySelectorAll("#cases textarea.val").forEach(t => { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; });
@@ -877,6 +903,12 @@ $("sum").addEventListener("click", e => {
 $("relire").addEventListener("click", async () => {
   const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (!d) return;
   await lireReglement(d);
+});
+$("cases").addEventListener("click", e => {
+  const b = e.target.closest("[data-valide]"); if (!b) return;
+  const d = dosCourant(); if (!d) return;
+  const x = d.cases[b.dataset.valide] = d.cases[b.dataset.valide] || {};
+  x.valide = !x.valide; saveD(d); renderDos(d);
 });
 $("cases").addEventListener("input", e => {
   if (e.target.matches("textarea.val")) { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; }

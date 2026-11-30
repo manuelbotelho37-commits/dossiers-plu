@@ -115,3 +115,7 @@ ul.syn{margin:8px 0 0;padding-left:18px;font-size:15px;line-height:1.45;display:
 .pluzone .refaire{margin-top:6px;min-height:42px}
 .verif{display:block;font-weight:700;margin-top:2px}.verif.oui{color:var(--ok)}.verif.presque{color:var(--warn)}.verif.non{color:var(--bad)}
 textarea.val{resize:none;overflow:hidden;line-height:1.3;font-family:"Public Sans",sans-serif;min-height:0}
+.ctrl{list-style:none;margin:8px 0 0;padding:8px 10px;border-radius:8px;background:var(--soft);font-size:13px;display:grid;gap:3px}
+.ctrl .ok{color:var(--ok)}.ctrl .ko{color:var(--bad);font-weight:700}.ctrl .av{color:var(--warn);font-weight:700}
+.valide{width:100%;margin-top:10px;min-height:44px;border-radius:10px;border:1.5px dashed var(--ok);background:transparent;color:var(--ok);font-weight:700}
+.valide.on{background:color-mix(in srgb,var(--ok) 16%,transparent);border-style:solid}
