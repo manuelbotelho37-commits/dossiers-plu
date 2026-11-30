@@ -57,6 +57,7 @@ $("sugg").addEventListener("click", e => {
 /* ---------- liste des dossiers ---------- */
 function renderList() {
   const a = load();
+  $("preview").innerHTML = CASES.map(c => `<li class="case"><div class="ch"><h3>${esc(c.t)}</h3></div><div class="body">Se remplit avec la recherche</div></li>`).join("");
   $("hist").hidden = !a.length;
   $("dl").innerHTML = a.length ? a.map(d => `<li data-id="${esc(d.id)}"><span><span class="z">${esc(d.zone?.libelle || "")}</span>${esc(d.titre)}</span><small>${esc(d.date)}</small></li>`).join("")
     : `<li style="cursor:default"><span>Aucun dossier pour l'instant. Tape une adresse ci-dessus.</span></li>`;

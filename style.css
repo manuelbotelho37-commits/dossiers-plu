@@ -62,3 +62,5 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .plu a{color:var(--q);font:600 14px "Public Sans",sans-serif}
 .save{margin-top:22px}
 .save summary{color:var(--mut)}
+#preview .body{color:var(--mut);font-size:14px;padding:8px 14px}
+#preview .ch{padding:10px 14px}
