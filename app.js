@@ -123,6 +123,12 @@ function analyser(t) {
   return r;
 }
 function appliquerColle() {
+  const v = $("colle").value.trim();
+  if (/^https?:\/\/\S+$/i.test(v)) {   // le téléphone a collé le lien de l'image, pas l'image
+    $("trouve").hidden = false;
+    $("trouve").textContent = "Le téléphone a collé le lien de l'image, pas l'image. Fais plutôt une capture d'écran de la page, puis appuie sur le bouton Capture d'écran et choisis-la.";
+    return;
+  }
   const r = analyser($("colle").value), bits = [];
   if (r.adr) { $("adr").value = r.adr; chosen = null; bits.push("adresse"); }
   if (r.sec) { $("sec").value = r.sec; $("num").value = r.num; bits.push("parcelle " + r.sec + " " + r.num); }
