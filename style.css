@@ -100,3 +100,4 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .meta input{padding:9px 10px;font-size:15px}
 .pluzone .pp{font:700 30px/1.1 "Cormorant Garamond",Georgia,serif;color:var(--gold2)}
 .meth{font-size:13px!important;margin-top:4px!important}.meth a{color:var(--q);font-weight:600}.warnz{color:var(--bad)!important;font-weight:700;font-size:14px}
+.zbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.zb{min-height:40px;padding:0 14px;border-radius:20px;background:var(--bg);color:var(--ink);border:1.5px solid var(--line);font-weight:700}.zb.on{background:var(--black);color:var(--gold2);border-color:var(--gold)}.zb small{font-weight:400;opacity:.8}

@@ -290,6 +290,27 @@ function step(d, txt, cls) { d.steps.push({ txt, cls }); saveD(d); if (location.
 function stepSet(d, i, txt, cls) { d.steps[i] = { txt, cls }; saveD(d); if (location.hash === "#d=" + d.id) renderDos(d); }
 
 let geomParcelle = null;
+const ficheZone = z => ({ libelle: z.libelle, libelong: z.libelong, typezone: z.typezone, urlfic: safeUrl(z.urlfic), docId: z.gpu_doc_id, partition: z.partition, datappro: z.datappro });
+function dansPoly(pt, poly) {   // poly = [anneau extérieur, trous…]
+  const inRing = r => { let c = false; for (let i = 0, k = r.length - 1; i < r.length; k = i++) { const [xi, yi] = r[i], [xk, yk] = r[k]; if ((yi > pt[1]) !== (yk > pt[1]) && pt[0] < (xk - xi) * (pt[1] - yi) / (yk - yi) + xi) c = !c; } return c; };
+  return inRing(poly[0]) && !poly.slice(1).some(inRing);
+}
+const polys = g => !g ? [] : g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
+function partsZones(parc, feats) {
+  const P = polys(parc), pts = P.flat(2); if (!pts.length) return [];
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), N = 40;
+  const cpt = new Map(); let tot = 0;
+  for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
+    const pt = [x0 + (x1 - x0) * (i + .5) / N, y0 + (y1 - y0) * (k + .5) / N];
+    if (!P.some(q => dansPoly(pt, q))) continue; tot++;
+    const f = feats.find(f => polys(f.geometry).some(q => dansPoly(pt, q)));
+    if (f) cpt.set(f, (cpt.get(f) || 0) + 1);
+  }
+  const par = new Map();   // regroupe par nom de zone
+  cpt.forEach((n, f) => { const l = f.properties.libelle; const o = par.get(l) || { p: f.properties, n: 0 }; o.n += n; par.set(l, o); });
+  return [...par.values()].filter(x => x.n).sort((a, b) => b.n - a.n).map(x => ({ p: x.p, pct: Math.max(1, Math.round(100 * x.n / (tot || 1))) }));
+}
 async function remplir(d) {
   geomParcelle = null;
   d.steps = [];
@@ -311,21 +332,27 @@ async function remplir(d) {
   } catch (e) { stepSet(d, s, "Cadastre injoignable (on continue avec l'adresse)", "ko"); }
 
   const G = geomParam({ type: "Point", coordinates: d.pt });
-  d.methode = d.parcelle ? `Zone lue sur la carte du Géoportail de l'urbanisme, au centre de la parcelle ${d.parcelle.section} ${d.parcelle.numero}` + (d.sec && d.num ? " (section et n° tapés)" : " (parcelle trouvée sous l'adresse)") : "Zone lue sur la carte du Géoportail de l'urbanisme, au point de l'adresse";
+  d.methode = d.parcelle ? `Zone lue sur la carte du Géoportail de l'urbanisme, sur la parcelle ${d.parcelle.section} ${d.parcelle.numero}` + (d.sec && d.num ? " (section et n° tapés)" : " (parcelle trouvée sous l'adresse)") : "Zone lue sur la carte du Géoportail de l'urbanisme, au point de l'adresse";
   // 2. Zone et document
   s = step(d, "Recherche de la zone du PLU…", "run");
   try {
-    const z = (await getJSON(`${CARTO}/gpu/zone-urba?${G}`)).features?.[0]?.properties;
+    let z = (await getJSON(`${CARTO}/gpu/zone-urba?${G}`)).features?.[0]?.properties;
+    d.zones = null;
+    if (geomParcelle) try {   // une grande parcelle peut toucher plusieurs zones : on prend celle qui en couvre le plus
+      const rond = c => Array.isArray(c[0]) ? c.map(rond) : c.map(x => Math.round(x * 1e6) / 1e6);
+      const all = (await getJSON(`${CARTO}/gpu/zone-urba?${geomParam({ type: geomParcelle.type, coordinates: rond(geomParcelle.coordinates) })}`)).features || [];
+      if (all.length > 1) {
+        const parts = partsZones(geomParcelle, all);
+        if (parts.length > 1) {
+          d.zones = parts.map(x => ({ ...ficheZone(x.p), pct: x.pct }));
+          z = parts[0].p;
+        }
+      }
+    } catch (e) {}
     if (z) {
-      d.zone = { libelle: z.libelle, libelong: z.libelong, typezone: z.typezone, urlfic: safeUrl(z.urlfic), docId: z.gpu_doc_id, partition: z.partition, datappro: z.datappro };
+      d.zone = ficheZone(z);
       stepSet(d, s, `Zone ${z.libelle}` + (z.libelong ? ` : ${z.libelong}` : ""), "ok");
-      d.zones = null;
-      if (geomParcelle) try {   // une grande parcelle peut toucher plusieurs zones
-        const rond = c => Array.isArray(c[0]) ? c.map(rond) : c.map(x => Math.round(x * 1e6) / 1e6);
-        const all = (await getJSON(`${CARTO}/gpu/zone-urba?${geomParam({ type: geomParcelle.type, coordinates: rond(geomParcelle.coordinates) })}`)).features || [];
-        const libs = [...new Set(all.map(f => f.properties.libelle).filter(Boolean))];
-        if (libs.length > 1) { d.zones = libs; step(d, `Attention : la parcelle touche plusieurs zones (${libs.join(", ")}). Vérifie sur la carte.`, "ko"); }
-      } catch (e) {}
+      if (d.zones) step(d, `La parcelle touche plusieurs zones : ${d.zones.map(x => x.libelle + " " + x.pct + " %").join(", ")}. J'ai pris ${z.libelle}, la plus grande.`, "ko");
     } else stepSet(d, s, "Aucune zone trouvée (commune au RNU ou en carte communale ?)", "ko");
   } catch (e) { stepSet(d, s, "Géoportail de l'urbanisme injoignable", "ko"); }
   try {
@@ -531,7 +558,7 @@ function renderDos(d) {
   const [lon, lat] = d.pt || [];
   const carte = lon ? `https://www.geoportail-urbanisme.gouv.fr/map/#tile=1&lon=${(+lon).toFixed(6)}&lat=${(+lat).toFixed(6)}&zoom=17` : "";
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
-   ${d.zones ? `<p class="warnz">La parcelle touche plusieurs zones : ${esc(d.zones.join(", "))}</p>` : ""}
+   ${d.zones && d.zones[0] && d.zones[0].libelle ? `<div class="warnz">La parcelle touche plusieurs zones. Appuie sur la bonne :<div class="zbtns">${d.zones.map((x, i) => `<button type="button" class="zb ${x.libelle === z?.libelle ? "on" : ""}" data-z="${i}">${esc(x.libelle)} <small>${x.pct} %</small></button>`).join("")}</div></div>` : ""}
    ${d.methode || carte ? `<p class="meth">${esc(d.methode || "")}${carte ? ` · <a href="${carte}" target="_blank" rel="noopener">Vérifier sur la carte</a>` : ""}</p>` : ""}
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.lot ? "Lot " + esc(d.lot) + " · " : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
   $("sum").insertAdjacentHTML("beforeend", `<div class="row2 meta"><div><label>Client</label><input data-m="client" value="${esc(d.client)}" placeholder="Nom du client"></div><div><label>Lotissement ou terrain</label><input data-m="lotis" value="${esc(d.lotis)}" placeholder="Nom"></div></div>`);
@@ -565,6 +592,14 @@ $("sum").addEventListener("input", e => {
   saveD(d);
 });
 $("sum").addEventListener("click", e => {
+  const zb = e.target.closest("[data-z]");
+  if (zb) {
+    const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (!d) return;
+    const x = d.zones[+zb.dataset.z]; if (!x || x.libelle === d.zone?.libelle) return;
+    const { pct, ...fz } = x; d.zone = fz; d.zonePages = null;
+    d.steps = (d.steps || []).filter(s => !/^R[èe]glement/.test(s.txt)); d.steps.push({ txt: "Zone choisie : " + x.libelle, cls: "ok" });
+    saveD(d); renderDos(d); lireReglement(d); return;
+  }
   if (e.target.id === "relire2") { $("relire").click(); e.target.disabled = true; e.target.textContent = "Lecture du règlement…"; return; }
   if (e.target.id !== "zonebtn") return;
   const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (d) ouvrirZone(d, e.target);
