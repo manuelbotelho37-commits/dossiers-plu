@@ -113,3 +113,4 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .visu-in img.zoom{max-width:none;width:250%;cursor:zoom-out;margin:0}
 ul.syn{margin:8px 0 0;padding-left:18px;font-size:15px;line-height:1.45;display:grid;gap:4px}ul.syn b{color:var(--q)}
 .pluzone .refaire{margin-top:6px;min-height:42px}
+.verif{display:block;font-weight:700;margin-top:2px}.verif.oui{color:var(--ok)}.verif.presque{color:var(--warn)}.verif.non{color:var(--bad)}

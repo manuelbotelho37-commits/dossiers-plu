@@ -291,7 +291,7 @@ function stepSet(d, i, txt, cls) { d.steps[i] = { txt, cls }; saveD(d); if (loca
 
 let geomParcelle = null;
 function changerZone(d, x) {
-  const { pct, ...fz } = x; d.zone = fz; d.zoneForcee = fz.libelle; d.zonePages = null;
+  const { pct, ...fz } = x; d.zone = fz; d.zoneForcee = fz.libelle; d.zonePages = null; delete d.verif;
   Object.keys(d.cases || {}).forEach(k => { const c = d.cases[k]; if (c.cites && !c.edit) { delete d.cases[k]; if (c.mine) d.cases[k] = { mine: c.mine }; } });
   d.steps = (d.steps || []).filter(s => !/^(R[èe]glement|Zone |Le document coll)/.test(s.txt)); d.steps.push({ txt: "Zone choisie par toi : " + fz.libelle, cls: "ok" });
   saveD(d); renderDos(d); window.scrollTo(0, 0); lireReglement(d);
@@ -430,6 +430,28 @@ async function trouverPdf(d) {
   } catch (e) {}
   return "";
 }
+/* vérifie que la zone retenue est bien celle du terrain (carte) et qu'elle a son chapitre dans le règlement */
+async function verifierZone(d) {
+  const lib = d.zone?.libelle; if (!lib) return;
+  if (!d.zonesProches && d.pt) try {
+    const [x, y] = d.pt, dx = 0.0034, dy = 0.0023;
+    const sq = { type: "Polygon", coordinates: [[[x - dx, y - dy], [x + dx, y - dy], [x + dx, y + dy], [x - dx, y + dy], [x - dx, y - dy]].map(c => c.map(v => Math.round(v * 1e6) / 1e6))] };
+    const near = (await getJSON(`${CARTO}/gpu/zone-urba?${geomParam(sq)}`)).features || [];
+    const vus = new Set(); d.zonesProches = [];
+    near.forEach(f => { const l = f.properties.libelle; if (l && !vus.has(l)) { vus.add(l); d.zonesProches.push(ficheZone(f.properties)); } });
+  } catch (e) {}
+  const surParcelle = d.zones && d.zones.find(z => z.libelle === lib);
+  const auto = !d.zoneForcee;   // zone lue sur la carte au point du terrain
+  const proche = (d.zonesProches || []).some(z => z.libelle === lib);
+  const carteOk = auto || surParcelle;
+  const reglOk = !!d.zonePages;
+  const pp = reglOk ? ` (pages ${d.zonePages.de} à ${d.zonePages.a})` : "";
+  if (carteOk && reglOk) d.verif = { ok: "oui", txt: `✓ Vérifié et conforme : zone ${lib} sur la carte du Géoportail${surParcelle ? ` (${surParcelle.pct} % de la parcelle)` : ""} et dans le règlement${pp}` };
+  else if (proche && reglOk) d.verif = { ok: "presque", txt: `⚠ À vérifier : la zone ${lib} existe bien dans le règlement${pp} et juste à côté du terrain sur la carte, mais pas sur la parcelle ${d.parcelle ? d.parcelle.section + " " + d.parcelle.numero : ""} trouvée. Donne le n° de parcelle du lot pour confirmer.` };
+  else if (!reglOk) d.verif = { ok: "non", txt: `✗ Non conforme : je ne trouve pas de chapitre « zone ${lib} » dans le règlement. Vérifie le nom de la zone.` };
+  else d.verif = { ok: "non", txt: `✗ Non conforme : la zone ${lib} n'apparaît pas autour du terrain sur la carte du Géoportail.` };
+  saveD(d);
+}
 const lecture = {};   // id du dossier -> texte d'avancement de la lecture
 function majLecture(id, t) {
   lecture[id] = t;
@@ -449,6 +471,7 @@ async function lireReglement(d, data) {
       pages.push(c.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(" ").replace(/[ \t]+/g, " "));
     }
     const n = extraire(d, pages);
+    await verifierZone(d);
     majLecture(d.id, "✓ Synthèse refaite : " + n + " cases remplies");
     setTimeout(() => majLecture(d.id, ""), 6000);
     stepSet(d, s, `Règlement lu (${pdf.numPages} pages)${d.zonePages ? ` : zone ${d.zone?.libelle || ""} pages ${d.zonePages.de} à ${d.zonePages.a}` : ""}, ${n} cases pré-remplies à vérifier`, "ok");
@@ -694,7 +717,12 @@ function renderDos(d) {
   else $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Règlement pas encore trouvé ou pas encore lu.</span><button class="ghost refaire" type="button" id="relire3" ${lecture[d.id] && !/✓|!/.test(lecture[d.id]) ? "disabled" : ""}>${esc(lecture[d.id] || "↻ Refaire la synthèse du PLU")}</button></div>`);
   if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<button type="button" class="capv" data-v="${i}"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></button>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
-  $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
+  let vz = false;
+  $("steps").innerHTML = (d.steps || []).map(s => {
+    const zl = !vz && d.verif && d.zone && (s.txt === "Zone choisie par toi : " + d.zone.libelle || s.txt.startsWith("Zone " + d.zone.libelle + " :") || s.txt.startsWith("Zone " + d.zone.libelle + " ") || s.txt === "Zone " + d.zone.libelle);
+    if (zl) vz = true;
+    return `<li class="${esc(s.cls)}">${esc(s.txt)}${zl ? ` <span class="verif ${esc(d.verif.ok)}">${esc(d.verif.txt)}</span>` : ""}</li>`;
+  }).join("");
   $("cases").innerHTML = lesCases().filter(c => c.t).map(c => {
     const x = d.cases[c.k] || {};
     const full = x.v || (x.cites && x.cites.length);
@@ -789,7 +817,7 @@ $("relancer").addEventListener("click", async () => {
     d.sec = $("dsec").value.trim().toUpperCase(); d.num = $("dnum").value.trim();
     const t = $("dcolle").value.trim(); if (t) d.colle = (d.colle ? d.colle + "\n\n" : "") + t;
     const lot = analyser(t).lot; if (lot) d.lot = lot;
-    ["parcelle", "zone", "zones", "zonesProches", "zonePages", "doc", "pdf", "abf", "risques"].forEach(k => delete d[k]);
+    ["parcelle", "zone", "zones", "zonesProches", "zonePages", "verif", "doc", "pdf", "abf", "risques"].forEach(k => delete d[k]);
     Object.keys(d.cases || {}).forEach(k => { const c = d.cases[k]; if (!c.edit && !c.mine) delete d.cases[k]; else { delete c.cites; delete c.syn; } });
     d.titre = (d.client || d.lotis ? [d.client, d.lotis].filter(Boolean).join(" · ") + " — " : "") + d.adresse;
     saveD(d); $("complete").open = false; window.scrollTo(0, 0);
