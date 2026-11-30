@@ -30,9 +30,11 @@
       <p class="err" id="err"></p>
     </form>
     <div class="pad">
-      <h2>Dossiers sur ce téléphone</h2>
-      <ul class="dossiers" id="dl"></ul>
-      <div class="tools"><button class="ghost" id="exp" type="button">Sauvegarder dans un fichier</button><label class="ghost file">Restaurer un fichier<input type="file" id="imp" accept=".json,application/json"></label></div>
+      <div id="hist" hidden>
+        <h2>Mes dossiers déjà faits</h2>
+        <ul class="dossiers" id="dl"></ul>
+      </div>
+      <details class="save"><summary>Sauvegarde</summary><div class="tools"><button class="ghost" id="exp" type="button">Sauvegarder mes dossiers dans un fichier</button><label class="ghost file">Restaurer un fichier<input type="file" id="imp" accept=".json,application/json"></label></div></details>
       <p class="foot" id="ver"></p>
     </div>
   </main>

@@ -60,3 +60,5 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .plu q{display:block;color:var(--q);text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:3px;quotes:"« " " »"}
 .plu q+q,.plu .ref~.ref{margin-top:8px}
 .plu a{color:var(--q);font:600 14px "Public Sans",sans-serif}
+.save{margin-top:22px}
+.save summary{color:var(--mut)}
