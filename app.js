@@ -599,7 +599,7 @@ function renderDos(d) {
   const pdfz = safeUrl(d.pdf);
   if (pdfz && d.zonePages) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span class="pp">Pages ${d.zonePages.de} à ${d.zonePages.a}</span><span>sur les ${d.zonePages.total} pages du règlement</span><button class="go" type="button" id="zonebtn">Ouvrir seulement ces pages</button><a class="lien2" href="${esc(pdfz)}#page=${d.zonePages.de}" target="_blank" rel="noopener">ou le règlement complet (aller à la page ${d.zonePages.de})</a><p class="zerr"></p></div>`);
   else if (pdfz) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Pages de la zone pas encore repérées.</span><button class="go" type="button" id="relire2">Trouver les pages de ma zone</button><a class="lien2" href="${esc(pdfz)}" target="_blank" rel="noopener">ou le règlement complet</a></div>`);
-  if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<a href="${c}" target="_blank" rel="noopener"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></a>`).join("")}</div>`);
+  if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<button type="button" class="capv" data-v="${i}"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></button>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
   $("cases").innerHTML = lesCases().filter(c => c.t).map(c => {
@@ -616,6 +616,22 @@ function renderDos(d) {
   $("pdf").hidden = !pdf; if (pdf) $("pdf").href = pdf;
   $("pdfpick").hidden = false;
 }
+/* ---------- voir une capture en grand, dans l'appli ---------- */
+function voirImage(src) {
+  const o = document.createElement("div"); o.className = "visu";
+  o.innerHTML = `<div class="visu-bar"><span>Touche l'image pour zoomer</span><button type="button" aria-label="Fermer">✕</button></div><div class="visu-in"><img alt="Capture" referrerpolicy="no-referrer"></div>`;
+  o.querySelector("img").src = src;
+  o.querySelector("button").onclick = () => { o.remove(); history.back(); };
+  o.querySelector("img").onclick = e => e.target.classList.toggle("zoom");
+  document.body.appendChild(o); history.pushState({ visu: 1 }, "", location.href);
+  const fermer = () => { o.remove(); window.removeEventListener("popstate", fermer); };
+  window.addEventListener("popstate", fermer);
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".capv, #caps figure img"); if (!b) return;
+  const img = b.tagName === "IMG" ? b : b.querySelector("img"); if (img) { e.preventDefault(); voirImage(img.src); }
+});
+
 /* ---------- compléter un dossier existant ---------- */
 const dosCourant = () => { const m = location.hash.match(/^#d=([\w-]+)/); return m && getD(m[1]); };
 function remplirComplete(d) {
