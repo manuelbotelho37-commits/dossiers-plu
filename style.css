@@ -64,3 +64,7 @@ summary{cursor:pointer;color:var(--q);font-weight:600;font-size:14px;min-height:
 .save summary{color:var(--mut)}
 #preview .body{color:var(--mut);font-size:14px;padding:8px 14px}
 #preview .ch{padding:10px 14px}
+.nom{border:0;background:transparent;font:700 18px "Cormorant Garamond",Georgia,serif;padding:2px 0;color:var(--ink)}
+.nom::placeholder{color:var(--mut);font:400 15px "Public Sans",sans-serif}
+.vide{color:var(--mut);font:400 15px "Public Sans",sans-serif}
+#preview .body{min-height:44px}

@@ -20,4 +20,10 @@ const CASES = [
   { k: "abf",  t: "ABF (monument historique)",            auto: "abf" },
   { k: "risq", t: "Risques",                              auto: "risques" }
 ];
+// ============================================================
+//  NOMS DES CASES affichés dans l'appli, dans l'ordre (1 à 10).
+//  Vide = case sans nom pour l'instant. Donnés par Manu.
+// ============================================================
+const NOMS_CASES = ["", "", "", "", "", "", "", "", "", ""];
+
 const APP_VERSION = "1.0 · 30/11/2026";

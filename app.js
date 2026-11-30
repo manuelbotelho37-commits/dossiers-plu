@@ -6,6 +6,20 @@ const safeUrl = u => (typeof u === "string" && /^https:\/\//.test(u)) ? u : "";
 const CARTO = "https://apicarto.ign.fr/api";
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
+/* ---------- les cases (noms choisis par Manu, gardés sur le téléphone) ---------- */
+function lesCases() {
+  const noms = NOMS_CASES.slice();
+  while (noms.length < 10) noms.push("");
+  return noms.map((t, i) => {
+    const low = (t || "").toLowerCase();
+    if (/abf|monument|historique|architecte/.test(low)) return { k: "abf", t, auto: "abf" };
+    if (/risque|argile|inondation|sismi/.test(low)) return { k: "risq", t, auto: "risques" };
+    const modele = CASES.find(c => !c.auto && (low.includes(c.t.toLowerCase().split(" ")[0]) || c.mots.some(m => low.includes(m))));
+    const mots = [...new Set([...(modele ? modele.mots : []), ...low.split(/[^a-zà-ÿ²°]+/).filter(w => w.length > 3)])];
+    return { k: "c" + i, t, mots, art: modele ? modele.art : 0 };
+  });
+}
+
 /* ---------- stockage sur le téléphone ---------- */
 const LS = "plu-dossiers-v1";
 const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || []; } catch (e) { return []; } };
@@ -57,7 +71,7 @@ $("sugg").addEventListener("click", e => {
 /* ---------- liste des dossiers ---------- */
 function renderList() {
   const a = load();
-  $("preview").innerHTML = CASES.map(c => `<li class="case"><div class="ch"><h3>${esc(c.t)}</h3></div><div class="body">Se remplit avec la recherche</div></li>`).join("");
+  $("preview").innerHTML = lesCases().map((c, i) => `<li class="case"><div class="ch"><h3>${c.t ? esc(c.t) : `<span class="vide">Nom à venir</span>`}</h3></div><div class="body">&nbsp;</div></li>`).join("");
   $("hist").hidden = !a.length;
   $("dl").innerHTML = a.length ? a.map(d => `<li data-id="${esc(d.id)}"><span><span class="z">${esc(d.zone?.libelle || "")}</span>${esc(d.titre)}</span><small>${esc(d.date)}</small></li>`).join("")
     : `<li style="cursor:default"><span>Aucun dossier pour l'instant. Tape une adresse ci-dessus.</span></li>`;
@@ -203,7 +217,7 @@ function extraire(d, pages) {
   const phrases = [];
   for (let i = lo; i <= hi; i++) pages[i].split(/(?<=[.;])\s+(?=[A-ZÀ-Ý«•\-])|\n\s*\n/).forEach(t => { t = t.replace(/\s+/g, " ").trim(); if (t.length > 30) phrases.push({ t, p: i + 1 }); });
   let n = 0;
-  CASES.filter(c => !c.auto).forEach(c => {
+  lesCases().filter(c => !c.auto && c.t).forEach(c => {
     let ap = -1;
     if (c.art) { const r = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*${c.art}\\b`, "i"); for (let i = lo; i <= hi; i++) if (r.test(pages[i])) { ap = i + 1; break; } }
     const sc = phrases.map(ph => {
@@ -232,7 +246,7 @@ function renderDos(d) {
   $("sum").innerHTML = `${z ? `<span class="zone">Zone ${esc(z.libelle)}</span>` : ""}<h1>${esc(d.adresse)}</h1>
    <p>${d.parcelle ? `Parcelle ${esc(d.parcelle.section)} ${esc(d.parcelle.numero)}${d.parcelle.surface ? " · " + esc(d.parcelle.surface) + " m²" : ""} · ` : ""}${d.doc ? esc(d.doc.type || "") + (d.doc.date ? " approuvé le " + esc(String(d.doc.date).slice(0, 10).split("-").reverse().join("/")) : "") : ""}</p>`;
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
-  $("cases").innerHTML = CASES.map(c => {
+  $("cases").innerHTML = lesCases().filter(c => c.t).map(c => {
     const x = d.cases[c.k] || {};
     const full = x.v || (x.cites && x.cites.length);
     return `<li class="case ${full ? "full" : ""}"><div class="ch"><h3>${esc(c.t)}</h3>${full ? `<span class="st ${x.st === "f" ? "f" : "v"}">${x.st === "f" ? "Trouvé" : "À vérifier"}</span>` : ""}</div>
