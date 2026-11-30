@@ -496,7 +496,7 @@ async function lireReglement(d, data) {
     for (let i = 1; i <= pdf.numPages; i++) {
       if (i % 5 === 1) majLecture(d.id, `Lecture du règlement… page ${i} sur ${pdf.numPages}`);
       const c = await (await pdf.getPage(i)).getTextContent();
-      pages.push(c.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(" ").replace(/[ \t]+/g, " "));
+      pages.push(texteDePage(c.items));
     }
     const n = extraire(d, pages);
     await verifierZone(d);
@@ -533,6 +533,11 @@ function extraire(d, pages) {
   const reLib = lib !== parent ? new RegExp(`\\b${lib.replace(/[^\w]/g, "")}\\b`) : null;
   const phrases = [];
   for (let i = lo; i <= hi; i++) pages[i].split(/(?<=[.;])\s+(?=[A-ZÀ-Ý«•\-])|\n\s*\n/).forEach(t => { t = t.replace(/\s+/g, " ").trim(); if (t.length > 30) phrases.push({ t, p: i + 1 }); });
+  const texteZone = pages.slice(lo, hi + 1).join(" ");
+  // dispositions communes (Titre I) : avant le premier chapitre de zone, sommaire exclu
+  const lignesCommunes = [];
+  const premZone = pages.findIndex((t, i) => i >= 2 && i < lo && (t.match(/dispositions applicables (a|aux) (la |les )?zones?/gi) || []).length >= 1 && (t.match(/dispositions applicables (a|aux) (la |les )?zones?/gi) || []).length <= 3);
+  for (let i = 0; i < (premZone > 0 ? premZone : 0); i++) { if ((pages[i].match(/dispositions applicables/gi) || []).length > 3) continue; pages[i].split("\n").forEach(l => { l = l.replace(/\s+/g, " ").trim(); if (l) lignesCommunes.push({ l, p: i + 1 }); }); }
   const lignes = [];
   for (let i = lo; i <= hi; i++) pages[i].split("\n").forEach(l => { l = l.replace(/\s+/g, " ").trim(); if (l) lignes.push({ l, p: i + 1 }); });
   let n = 0;
@@ -541,12 +546,30 @@ function extraire(d, pages) {
     let b = SECTIONS[th] && sectionBloc(th, lignes, lib);
     // garde-fou : le texte du paragraphe doit vraiment parler du sujet de la case, sinon on ne l'affiche pas
     if (b && SUJET[th] && !SUJET[th].test(sansAcc(b.morceaux.map(m => m.t).join(" ").slice(0, 1500)))) b = null;
+    let commun = false;
+    if (!b && COMMUN[th] && lignesCommunes.length) {   // ex. eaux pluviales : règle écrite une fois pour toutes les zones (Titre I)
+      b = sectionBloc(th, lignesCommunes, lib);
+      if (b && SUJET[th] && !SUJET[th].test(sansAcc(b.morceaux.map(m => m.t).join(" ").slice(0, 1500)))) b = null;
+      commun = !!b;
+    }
+    if (!b && MOT_STRICT[th] && !MOT_STRICT[th].test(sansAcc(texteZone))) {
+      const old = d.cases[c.k] || {};
+      const lieu = d.zonePages ? `pages ${d.zonePages.de} à ${d.zonePages.a}` : "pages de la zone";
+      d.cases[c.k] = { v: old.edit ? old.v : `Non réglementé dans la zone ${lib}`, edit: old.edit, note: old.note, mine: old.mine, valide: old.valide && !old.edit && old.v === `Non réglementé dans la zone ${lib}`, syn: [], st: "v", cles: [],
+        ctrl: { ok: true, l: [`✓ Aucun paragraphe sur ce sujet dans le chapitre de la zone ${lib} (${lieu}) : le mot « ${MOT_LIB[th]} » n'y apparaît pas`] },
+        cites: [] };
+      n++; return;
+    }
     if (b) {   // on a trouvé le paragraphe du règlement qui traite ce sujet : on le lit en entier
       const sy = syntheseBloc(th, b.phrases, lib);
       const old = d.cases[c.k] || {};
       d.cases[c.k] = { valide: old.valide && (old.edit || old.v === sy.v), v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.lignes, st: "v",
         cites: b.morceaux.map(m => ({ ref: (m === b.morceaux[0] ? b.titre + " — " : "") + "page " + m.p, q: m.t })) };
       d.cases[c.k].ctrl = controle(sy, b, lib);
+      if (commun) {
+        d.cases[c.k].ctrl.l[0] = `✓ Le chapitre de la zone ${lib} n'en parle pas : règle des dispositions communes à toutes les zones (page ${b.p})`;
+        d.cases[c.k].cites[0].ref = "Dispositions communes à toutes les zones — " + d.cases[c.k].cites[0].ref;
+      }
       d.cases[c.k].cles = sy.cles || [];
       n++; return;
     }
@@ -561,6 +584,7 @@ function extraire(d, pages) {
     }).filter(Boolean).filter(x => !THEMES[themeDe(c)] || THEMES[themeDe(c)].test(sansAcc(x.t))).sort((a, b) => b.v - a.v).slice(0, 3);
     if (!sc.length) return;
     const sy = synthese(c, sc);
+    if (SECTIONS[th]) sy.v = "Pas de paragraphe titré : lis le texte du PLU ci-dessous";   // jamais de chiffre deviné
     sc.sort((a, b) => a.p - b.p);
     const old = d.cases[c.k] || {};
     d.cases[c.k] = { v: old.edit ? old.v : sy.v, edit: old.edit, note: old.note, mine: old.mine, syn: sy.s, st: "v",
@@ -571,14 +595,35 @@ function extraire(d, pages) {
   return n;
 }
 
-function surligner(h, cles) {
-  (cles || []).forEach(c => {
-    const mots = esc(c).replace(/[\s•▪●]+$/, "").split(/[\s•▪●]+/).filter(Boolean);
-    if (mots.length < 3) return;
-    const re = new RegExp(mots.map(m => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s•▪●]+"));
-    h = h.replace(re, m => `<mark class="cle">${m}</mark>`);
+/* texte d'une page PDF : les morceaux collés sur la même ligne sont rejoints sans espace
+   (sinon « Ouv e rtures », « interdite s », « brun - rouge ») */
+function texteDePage(items) {
+  let out = "", prev = null;
+  items.forEach(it => {
+    const x = it.transform ? it.transform[4] : 0, y = it.transform ? it.transform[5] : 0, fs = it.transform ? Math.abs(it.transform[3]) || 10 : 10;
+    if (prev && !out.endsWith("\n")) {
+      const memeLigne = Math.abs(y - prev.y) < fs * 0.5;
+      const ecart = x - prev.fin;
+      out += memeLigne && ecart < fs * 0.12 && ecart > -fs ? "" : " ";
+    }
+    out += it.str;
+    if (it.hasEOL) out += "\n";
+    prev = { y, fin: x + (it.width || 0) };
   });
-  return h;
+  return out.replace(/[ \t]+/g, " ").replace(/([a-zà-ÿ]) - ([a-zà-ÿ])/g, "$1-$2");
+}
+function surligner(h, cles) {
+  const zones = [];
+  (cles || []).forEach(c => {
+    const mots = esc(c).replace(/[\s•▪●.;,:]+$/, "").split(/[\s•▪●]+/).filter(Boolean);
+    if (mots.length < 3) return;
+    const re = new RegExp(mots.map(m => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s•▪●]+"), "g");
+    let m; while ((m = re.exec(h))) zones.push([m.index, m.index + m[0].length]);
+  });
+  zones.sort((a, b) => a[0] - b[0]);
+  let out = "", pos = 0;
+  zones.forEach(([a, b]) => { if (a < pos) return; out += h.slice(pos, a) + `<mark class="cle">${h.slice(a, b)}</mark>`; pos = b; });
+  return out + h.slice(pos);
 }
 function grasNombres(h) { return h.replace(/(\d+(?:[.,]\d+)?\s?(?:m²|m|mètres?|%|°|cm))(?![\w²])/g, "<b>$1</b>"); }
 /* contrôle automatique d'une case : la réponse doit se retrouver mot pour mot dans le texte de la bonne zone */
@@ -602,8 +647,11 @@ function controle(sy, b, lib) {
   } else if (sy.v) l.push("✓ Règle recopiée du texte du PLU");
   else { ok = false; l.push("✗ Pas de règle claire trouvée : lis le texte du PLU"); }
   const autres = [...new Set((sansAcc(b.morceaux.map(m => m.t).join(" ")).match(new RegExp(L + "\\s?([a-z]{1,4})\\b", "g")) || []))].filter(x => x.replace(/\s/g, "") !== L);
-  if (L && autres.length) { ok = false; l.push(`⚠ Le paragraphe parle aussi du secteur ${autres.join(", ").toUpperCase().replace(/(\d?[A-Z]+)H/g, "$1h")} : vérifie que ton terrain n'y est pas`); }
+  // la règle retenue dit elle-même « dans le reste de la zone 1AUh » / « hors secteur » : l'autre secteur est déjà écarté
+  const ecarte = sy.src && /reste de la zone|hors (du |le )?(sous-)?secteur/.test(sansAcc(sy.src));
+  if (L && autres.length && !ecarte) { ok = false; l.push(`⚠ Le paragraphe parle aussi du secteur ${autres.join(", ").toUpperCase().replace(/(\d?[A-Z]+)H/g, "$1h")} : vérifie que ton terrain n'y est pas`); }
   const gen = sy.lignes.filter(x => !/^Cas particulier/.test(x));
+  if (sy.clo) return { ok, l: l.concat(["✓ Hauteurs reprises une par une, selon le type de clôture"]) };
   const nb = new Set(gen.flatMap(x => sansAcc(x).match(/\d+(?:[.,]\d+)?\s?(?:m|%|°)\b/g) || []).map(x => x.replace(/\s/g, "")));
   if (nb.size > 1) { ok = false; l.push(`⚠ Plusieurs valeurs dans la règle (${[...nb].join(", ")}) : vérifie laquelle s'applique`); }
   return { ok, l };
@@ -633,6 +681,9 @@ const SUJET = {
   pluv: /pluvial|eaux de pluie|infiltr|ruissel/,
   puis: /pluvial|eaux de pluie|infiltr|ruissel/
 };
+const COMMUN = { pluv: 1, puis: 1 };
+const MOT_STRICT = { voie: /voies?|emprises? publiques?/, lim: /limites? separatives?/, haut: /hauteur/, emp: /emprise au sol/, toit: /toiture|couverture/, pente: /pente/, clo: /cloture/, men: /menuiserie/, pluv: /eaux pluviales|eaux de pluie/, puis: /eaux pluviales|eaux de pluie/ };
+const MOT_LIB = { voie: "voies", lim: "limites séparatives", haut: "hauteur", emp: "emprise au sol", toit: "toiture", pente: "pente", clo: "clôture", men: "menuiserie", pluv: "eaux pluviales", puis: "eaux pluviales" };
 const DEBUT_TITRE = /^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)?(lucarnes|implantation|hauteur|emprise|toitures?|couvertures?|aspect|clotures?|menuiseries?|ouvertures|percements|facades|gestion|eaux|traitement|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|article)/;
 const BRUIT = /^(plui\b|reglement (ecrit|de zone)|schema|illustration|page \d+|\d+\s*$)/;
 // titres en capitales coupés par le PDF : « C ARACTERISTIQUES », « V OLUMETRIE »
@@ -662,6 +713,10 @@ function sectionBloc(th, lignes, lib) {
     const a = recolle(sansAcc(lignes[k].l));
     if (/^\d?[a-z]{1,4}\s?\.\s?\d/.test(a) || /^(chapitre|titre)\b/.test(a)) break;
     if (/^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+\s*[-–.]\s*)?caracteristiques\b|\b\d\s*-\s*(volumetrie|qualite|traitement|stationnement|equipements)/.test(a)) break;
+    const a2 = a.replace(/^(\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d+(\.\d+)*\s*[-–.:]?\s*|\d+\s*[.)-]\s*)/, "");
+    // titre numéroté « 6. Lucarnes et châssis de toiture » : fin du paragraphe (mais pas « 1. Pour les constructions… »)
+    if (/^\d{1,2}\s*[.)]\s*[A-ZÀ-Ý][^.;:]{2,70}$/.test(lignes[k].l.trim()) && !/^\d+\s*[.)]\s*pour les/.test(a)) break;
+    if (estTitre(a, lignes[k].l) && (Object.values(SECTIONS).some(r => r.test(a2)) || /^(article|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|lucarnes|facades|menuiseries|clotures|ouvertures|panneaux|verandas|piscines|abris|adaptation|generalites)/.test(a2))) break;
     if (estTitre(a, lignes[k].l) && Object.values(SECTIONS).concat([/^\d?[a-z]{1,4}[a-z]*\s?\.?\s?\d/, /^(\d+\s*[.)-]\s*)?(article|volumetrie|stationnement|espaces|desserte|reseaux|caracteristiques|lucarnes|facades|menuiseries|clotures|ouvertures)/]).some(r => r.test(a))) break;
     if (BRUIT.test(a)) continue;
     const sousTitre = /^\d+\s*[.)]\s*pour les/.test(a);
@@ -673,8 +728,8 @@ function sectionBloc(th, lignes, lib) {
   const phrases = texte.split(/\s\d?[A-Z]{1,3}\s?[A-Z]?\s?\.\s?\d+\s+|(?<=[.;:])\s+(?=[A-ZÀ-Ýa-zà-ÿ•▪●-])|\s*[•▪●]\s*|\s+[-–]\s+(?=[a-zà-ÿA-Z])/).map(s => s.trim()).filter(s => s.length > 8);
   const morceaux = [];   // texte du PLU découpé par page
   corps.forEach(x => { const m = morceaux[morceaux.length - 1]; if (m && m.p === x.p) m.t += " " + x.l; else morceaux.push({ p: x.p, t: x.l }); });
-  let total = 0; morceaux.forEach(m => { m.t = m.t.replace(/\s+/g, " ").replace(/\s*([•▪●])\s*/g, "\n$1 "); });
-  const garde = morceaux.filter(m => (total += m.t.length) < 2200 || m === morceaux[0]);
+  let total = 0; morceaux.forEach(m => { m.t = m.t.replace(/\s+/g, " ").replace(/\s*([•▪●])\s*/g, "\n$1 ").replace(/(^|[;:.]\s*|\s)-\s+(?=(d[’']|de |du |des |les? |la |pour |en |sur )\S)/g, "$1\n- ").replace(/^\s*\n/, ""); });
+  const garde = morceaux.filter(m => (total += m.t.length) < 9000 || m === morceaux[0]);   // tout le paragraphe, même sur plusieurs pages
   return { titre: h.l.replace(/\s+/g, " "), p: h.p, phrases, morceaux: garde };
 }
 const CONDITION = /secteurs? concern|le long d|dans le cas|en cas d|pour les |sauf |lorsqu|toutefois|a l.exception|annexe|piscine|abris? de jardin|veranda|extension|cas particulier|par exception|derogation/;
@@ -689,7 +744,7 @@ function synthesePuisard(phrases) {
   const a = sansAcc(ph.join(" "));
   const inf = /infiltr|puisard|puits d.infiltration|tranchee|noue|(gerees?|traitees?|conservees?) (sur|a) la parcelle|sur le terrain/.test(a);
   const res = /raccord|rejet[^.]{0,40}reseau|reseau (public|collectif|pluvial|d.eaux pluviales)/.test(a);
-  const priorite = /(prioritairement|en priorite|doivent etre|obligatoirement)[^.]{0,80}(infiltr|parcelle|terrain)/.test(a) || /(en cas d.impossibilite|a defaut|si[^.]{0,60}impossible|sauf impossibilite)[^.]{0,120}(raccord|reseau|rejet)/.test(a) || /(raccord|reseau|rejet)[^.]{0,120}(en cas d.impossibilite|a defaut|si[^.]{0,60}impossible|sauf impossibilite)/.test(a);
+  const priorite = /(prioritairement|en priorite|doivent etre|obligatoirement)[^.]{0,80}(infiltr|parcelle|terrain)/.test(a) || /(en cas d.impossibilite|a defaut|si[^.]{0,60}(impossible|pas possible)|sauf impossibilite)[^.]{0,120}(raccord|reseau|rejet)/.test(a) || /(raccord|reseau|rejet)[^.]{0,160}(en cas d.impossibilite|a defaut|si[^.]{0,60}(impossible|pas possible)|sauf impossibilite)/.test(a);
   let v;
   if (inf && res && priorite) v = "Oui en principe : infiltration à la parcelle (puisard ou équivalent) ; réseau seulement si l'infiltration est impossible";
   else if (inf && !res) v = "Oui : infiltration à la parcelle (puisard ou équivalent)";
@@ -698,8 +753,36 @@ function synthesePuisard(phrases) {
   else v = "Pas indiqué clairement dans ce paragraphe : lis le texte";
   return { v, lignes: [], puis: { inf, res, priorite }, cles: ph.filter(s => /infiltr|puisard|puits|raccord|reseau|parcelle/.test(sansAcc(s))).slice(0, 4) };
 }
+/* clôtures : « Sur rue : mur plein 1,80 m · mur-bahut 1,60 m … — En limite séparative : … » */
+function clotures(phrases) {
+  const ctx = { rue: [], lim: [] }; let c = "", type = "";
+  phrases.forEach(s => {
+    const a = sansAcc(s);
+    if (/clotures? (sur|en bordure d[eu']|le long d[eu']) ?(voie|rue|emprise)|sur voie ou emprise publique est edifiee/.test(a) && !/limite separative est edifiee/.test(a)) c = "rue";
+    if (/clotures? en limites? separatives?|en limite separative est edifiee/.test(a)) c = "lim";
+    if (/toutes ces clotures|cependant autorisee|piliers|portails|recommande/.test(a)) c = "";
+    const t = /mur plein/.test(a) ? "mur plein" : /mur.bahut|muret/.test(a) ? "mur-bahut" : /grillage/.test(a) ? "grillage" : /panneaux? occultants?|claustra/.test(a) ? "panneaux occultants" : /\bhaie/.test(a) ? "" : null;
+    if (t !== null) type = t;
+    if (!c || !type) return;
+    const m = a.match(/(?:hauteur (?:maximale|totale)[^.;]*?|ne pouvant exceder|n.excedant pas|maximum de)\s*(?:de |d.)?\s*(\d+(?:[.,]\d+)?)\s*m\b/);
+    if (!m || /soubassement/.test(a.slice(0, a.indexOf(m[0])).split(/[;.]/).pop())) return;
+    const val = m[1].replace(".", ",") + " m";
+    if (!ctx[c].some(x => x[0] === type)) ctx[c].push([type, val]);
+  });
+  const fmt = l => { const vals = [...new Set(l.map(x => x[1]))]; return vals.length === 1 ? `${vals[0]} maximum (${l.map(x => x[0]).join(", ")})` : l.map(x => `${x[0]} ${x[1]}`).join(" · ") + " maximum"; };
+  const out = [];
+  if (ctx.rue.length) out.push("Sur rue : " + fmt(ctx.rue));
+  if (ctx.lim.length) out.push("En limite séparative : " + fmt(ctx.lim));
+  return out.length ? out.join(" — ") : "";
+}
 function syntheseBloc(th, phrases, lib) {
   if (th === "puis") return synthesePuisard(phrases);
+  if (th === "pluv") { const s = synthesePuisard(phrases); const P = s.puis;
+    const v = P.inf && P.res && P.priorite ? "Infiltration sur le terrain en priorité ; rejet au réseau d'eaux pluviales seulement si l'infiltration n'est pas possible"
+      : P.inf && !P.res ? "Infiltration sur le terrain" : P.res && !P.inf ? "Rejet au réseau d'eaux pluviales" : "";
+    if (v) return { v, lignes: [], cles: s.cles, puis: P }; }
+  const brut = phrases.map(s => s.replace(/\s*\(cf\.?[^)]*(\)|$)/gi, ""));
+  phrases = brut;
   if (th === "pente") phrases = phrases.filter(s => /pente|°|degre|pans?\b|terrasse/.test(sansAcc(s)));
   if (th === "toit") phrases = phrases.filter(s => /materiau|ardoise|tuile|zinc|bac acier|couverture|teinte|pans?\b|forme|vegetalis|terrasse/.test(sansAcc(s)));
   const L = sansAcc(lib || "").replace(/\s/g, "").replace(/[.*+?^${}()|[\]\\]/g, "");
@@ -718,7 +801,18 @@ function syntheseBloc(th, phrases, lib) {
   let v = "";
   if (th === "voie" && /alignement/.test(G) && /retrait|recul/.test(G)) v = nGen ? `À l'alignement ou en retrait de ${nGen} minimum` : "À l'alignement ou en retrait (pas de distance imposée)";
   else if (th === "lim" && /(sur|en) limites?|sur (la|les|une) limite/.test(G)) v = nGen ? `En limite ou à ${nGen} minimum` : "En limite ou en retrait";
-  else if (th === "toit" && gen.some(x => /materiau|ardoise|tuile/.test(sansAcc(x)))) { const g = gen.find(x => /materiau|ardoise|tuile/.test(sansAcc(x))).replace(/[\s,;:]+$/, ""); v = g.length > 160 ? g.slice(0, 157) + "…" : g; }
+  else if (th === "clo" && clotures(brut)) { v = clotures(brut); const ex = brut.find(s => /cependant autorisee|toutefois/.test(sansAcc(s)) && NUMU.test(sansAcc(s))); if (ex) v += ` · cas particulier : ${nombre(ex)} (voir le texte)`; }
+  else if (th === "toit" && gen.some(x => /materiau|ardoise|tuile/.test(sansAcc(x)))) {
+    // la phrase qui nomme les matériaux (ardoise, tuile…) passe avant les généralités sur l'« aspect satisfaisant »
+    const g = (gen.find(x => /ardoise|tuile|zinc|bac acier/.test(sansAcc(x))) || gen.find(x => /materiau/.test(sansAcc(x)))).replace(/[\s,;:]+$/, "");
+    v = g.length > 320 ? g.slice(0, 317) + "…" : g;
+    const p2 = gen.find(x => /(deux|2) pans/.test(sansAcc(x)));
+    if (p2 && !/pans/.test(sansAcc(v))) v += " · au minimum deux pans";
+  }
+  else if (th === "men" && brut.some(x => /couleur|teinte|pvc|bois|alu|colore/.test(sansAcc(x)))) {
+    v = [...brut.filter(x => /couleur|teinte|pvc|\bbois|\balu|colore/.test(sansAcc(x))), ...brut.filter(x => /coffre/.test(sansAcc(x)))].slice(0, 3).map(x => x.replace(/\s*\(cf[^)]*\)?.*$/i, "").replace(/[\s,;:]+$/, "")).join(" · ");
+    if (v.length > 440) v = v.slice(0, 437) + "…";
+  }
   else if (gen.some(x => /\br\s*\+\s*\d/i.test(x))) { const s = gen.find(x => /\br\s*\+\s*\d/i.test(x)); v = s.match(/\bR\s*\+\s*\d+(?:\s*\+\s*(?:combles?|attique)(?:\s+am[ée]nag[ée]e?s)?)?/i)[0].replace(/\s+/g, "").replace(/^r/, "R") + " maximum"; const m = nGen && gen.find(x => nombre(x)); if (m) v += " · " + nombre(m) + qual(m); }
   else if (nGen) { const s = gen.find(x => nombre(x)); v = nGen + (nombre(s).includes(" à ") ? "" : qual(s)); }
   else if (gen[0]) { const g = gen[0].replace(/[\s,;:]+$/, ""); v = g.length > 160 ? g.slice(0, 157) + "…" : g; }
@@ -728,8 +822,13 @@ function syntheseBloc(th, phrases, lib) {
   const court = s => { s = s.replace(/^[\s,;:–-]+|[\s,;:]+$/g, ""); s = s.charAt(0).toUpperCase() + s.slice(1); return s.length > 220 ? s.slice(0, 217) + "…" : s; };
   const lignes = [...gen.slice(0, 3).map(court), ...cond.slice(0, 3).map(s => "Cas particulier : " + court(s).replace(/^./, c => c.toLowerCase()))];
   // phrases qui portent la règle : surlignées en vert dans le texte du PLU
-  const cles = (gen.length ? gen : cond).filter(s => NUMU.test(sansAcc(s)) || regle.test(sansAcc(s))).slice(0, 4);
-  return { v, lignes, cles };
+  const exception = /pourr?a(ient)? etre autorisee?s? si|peut etre autorisee? si|ne s.appliquent pas/;
+  let cles = (gen.length ? gen : cond).filter(s => (NUMU.test(sansAcc(s)) || regle.test(sansAcc(s))) && !exception.test(sansAcc(s)));
+  if (th === "toit") cles = cles.filter(s => /ardoise|tuile|zinc|bac acier|pans|vegetalis/.test(sansAcc(s)));
+  if (th === "men") cles = brut.filter(s => /couleur|teinte|pvc|\bbois|\balu|colore|coffre/.test(sansAcc(s)));
+  if (th === "clo") cles = brut.filter(s => /hauteur (maximale|totale)|ne pouvant exceder|lotissement/.test(sansAcc(s)) && !/soutenement|piliers/.test(sansAcc(s)));
+  const src = gen.find(x => v && (x.includes(v.replace(/ maximum| minimum/g, "")) || /\br\s*\+\s*\d/i.test(x) && /R\+/.test(v))) || "";
+  return { v, lignes, cles: cles.slice(0, 10), src, clo: th === "clo" && /^(Sur rue|En limite)/.test(v) };
 }
 
 /* ---------- synthèse d'une case : le chiffre d'abord, puis une phrase courte ---------- */
