@@ -375,7 +375,7 @@ async function lireReglement(d, data) {
       pages.push(c.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(" ").replace(/[ \t]+/g, " "));
     }
     const n = extraire(d, pages);
-    stepSet(d, s, `Règlement lu (${pdf.numPages} pages) : ${n} cases pré-remplies, à vérifier`, "ok");
+    stepSet(d, s, `Règlement lu (${pdf.numPages} pages)${d.zonePages ? ` : zone ${d.zone?.libelle || ""} pages ${d.zonePages.de} à ${d.zonePages.a}` : ""}, ${n} cases pré-remplies à vérifier`, "ok");
   } catch (e) {
     stepSet(d, s, "Règlement non lu automatiquement (" + e.message + "). Tu peux l'ouvrir, ou choisir le PDF enregistré sur le téléphone.", "ko");
   }
@@ -387,10 +387,19 @@ function extraire(d, pages) {
   const parent = (lib.match(/^\d*[A-Z]+/) || [lib])[0];
   if (!parent) return 0;
   const P = parent.replace(/[^\w]/g, "");
+  const Z = "(?:zones?|Zones?|ZONES?)\\s+";
   const reArt = new RegExp(`\\b(article|art\\.?)\\s*${P}\\s*[-.]?\\s*\\d`, "i");
-  let hits = pages.map((t, i) => reArt.test(t) ? i : -1).filter(i => i >= 0);
-  if (hits.length < 2) { const reZ = new RegExp(`zones?\\s+${P}\\b`); hits = pages.map((t, i) => reZ.test(t) ? i : -1).filter(i => i >= 0); }
-  const lo = hits.length ? hits[0] : 0, hi = hits.length ? Math.min(hits[hits.length - 1], lo + 40) : pages.length - 1;
+  // 1) en-têtes de chapitre ou bandeau « Zone A » en haut des pages de la zone
+  const reTitre = new RegExp(`(dispositions\\s+applicables|r[eè]glement\\s+(de\\s+la|des)|chapitre|titre|caract[eè]re)[^\\n]{0,60}${Z}${P}\\b(?![-\\w])`, "i");
+  const reBandeau = new RegExp(`${Z}${P}\\b(?![-\\w])`);
+  const tete = pages.map((t, i) => (reTitre.test(t) || reBandeau.test(t.slice(0, 160))) ? i : -1).filter(i => i >= 0);
+  // 2) articles « A 6 », « Article A 7 »…
+  const arts = pages.map((t, i) => reArt.test(t) ? i : -1).filter(i => i >= 0);
+  const amas = l => { let best = [], cur = []; l.forEach(i => { if (cur.length && i - cur[cur.length - 1] > 3) cur = []; cur.push(i); if (cur.length > best.length) best = cur.slice(); }); return best; };
+  let hits = amas(tete);
+  if (hits.length < 2) hits = amas(arts);
+  if (hits.length < 2) { const reZ = new RegExp(`${Z}${P}\\b`); hits = amas(pages.map((t, i) => reZ.test(t) ? i : -1).filter(i => i >= 0)); }
+  const lo = hits.length ? hits[0] : 0, hi = hits.length ? Math.min(hits[hits.length - 1], lo + 60) : pages.length - 1;
   d.zonePages = hits.length ? { de: lo + 1, a: hi + 1, total: pages.length } : null;
   const reLib = lib !== parent ? new RegExp(`\\b${lib.replace(/[^\w]/g, "")}\\b`) : null;
   const phrases = [];
@@ -421,7 +430,7 @@ function extraire(d, pages) {
 const sansAcc = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const THEMES = {
   voie: /retrait|recul|alignement|voie|emprise publique/,
-  lim: /limite|separative|h\s*\/\s*2|distance/,
+  lim: /limite|separative|h\s*\/\s*2|distance|retrait|recul/,
   haut: /hauteur|egout|faitage|acrotere|r\s*\+\s*\d/,
   toit: /pente|toiture|°|degre|ardoise|tuile|couverture|versant|toit/,
   emp: /emprise au sol|coefficient d.emprise|%/,
@@ -515,8 +524,8 @@ function renderDos(d) {
   const mm = memes({ adresse: d.adresse, lotis: d.lotis, client: d.client, sec: d.parcelle?.section || d.sec, num: d.parcelle ? String(d.parcelle.numero) : d.num, insee: d.insee }, d.id);
   if (mm.length) $("sum").insertAdjacentHTML("beforeend", `<div class="deja"><b>Autres dossiers liés :</b>${mm.slice(0, 4).map(x => `<a href="#d=${esc(x.d.id)}">${esc(x.d.client || x.d.lotis || x.d.titre)} <small>(${esc(x.why.join(", "))}, le ${esc(x.d.date)})</small></a>`).join("")}</div>`);
   const pdfz = safeUrl(d.pdf);
-  if (pdfz && d.zonePages) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Pages ${d.zonePages.de} à ${d.zonePages.a} du règlement (${d.zonePages.total} pages en tout)</span><button class="go" type="button" id="zonebtn">Ouvrir le PLU de ma zone</button><a class="lien2" href="${esc(pdfz)}" target="_blank" rel="noopener">ou le règlement complet</a><p class="zerr"></p></div>`);
-  else if (pdfz) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><a class="go" href="${esc(pdfz)}" target="_blank" rel="noopener">Ouvrir le règlement du PLU</a></div>`);
+  if (pdfz && d.zonePages) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span class="pp">Pages ${d.zonePages.de} à ${d.zonePages.a}</span><span>sur les ${d.zonePages.total} pages du règlement</span><button class="go" type="button" id="zonebtn">Ouvrir seulement ces pages</button><a class="lien2" href="${esc(pdfz)}#page=${d.zonePages.de}" target="_blank" rel="noopener">ou le règlement complet (aller à la page ${d.zonePages.de})</a><p class="zerr"></p></div>`);
+  else if (pdfz) $("sum").insertAdjacentHTML("beforeend", `<div class="pluzone"><b>PLU de la zone ${esc(d.zone?.libelle || "")}</b><span>Pages de la zone pas encore repérées.</span><button class="go" type="button" id="relire2">Trouver les pages de ma zone</button><a class="lien2" href="${esc(pdfz)}" target="_blank" rel="noopener">ou le règlement complet</a></div>`);
   if (d.caps && d.caps.length) $("sum").insertAdjacentHTML("beforeend", `<div class="caps dos">${d.caps.map((c, i) => `<a href="${c}" target="_blank" rel="noopener"><img src="${c}" alt="Capture ${i + 1}" referrerpolicy="no-referrer"></a>`).join("")}</div>`);
   if (d.colle) $("sum").insertAdjacentHTML("beforeend", `<details class="colle-txt"><summary>Texte collé (plan de vente / lotissement)</summary><p>${esc(d.colle).replace(/\n/g, "<br>")}</p></details>`);
   $("steps").innerHTML = (d.steps || []).map(s => `<li class="${esc(s.cls)}">${esc(s.txt)}</li>`).join("");
@@ -542,6 +551,7 @@ $("sum").addEventListener("input", e => {
   saveD(d);
 });
 $("sum").addEventListener("click", e => {
+  if (e.target.id === "relire2") { $("relire").click(); e.target.disabled = true; e.target.textContent = "Lecture du règlement…"; return; }
   if (e.target.id !== "zonebtn") return;
   const m = location.hash.match(/^#d=([\w-]+)/); const d = m && getD(m[1]); if (d) ouvrirZone(d, e.target);
 });
