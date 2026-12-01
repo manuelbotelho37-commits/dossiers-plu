@@ -29,6 +29,18 @@ function lesCases() {
   });
 }
 
+/* ---------- presse-papiers dans l'appli du téléphone (APK) ---------- */
+async function collerAppli(surImage, surTexte) {
+  if (!window.AndroidClip) return false;
+  try {
+    const img = AndroidClip.image();
+    if (img) { const b = await (await fetch(img)).blob(); await surImage(b); return true; }
+    const t = AndroidClip.text();
+    if (t) { surTexte(t); return true; }
+  } catch (e) {}
+  return false;
+}
+
 /* ---------- stockage sur le téléphone ---------- */
 const LS = "plu-dossiers-v1";
 const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || []; } catch (e) { return []; } };
@@ -255,6 +267,7 @@ $("colle").addEventListener("paste", e => {
 });
 $("colle").addEventListener("input", () => { appliquerColle(); majEffacer(); });
 $("paste").addEventListener("click", async () => {
+  if (await collerAppli(ajouterCapture, t => { $("colle").value = ($("colle").value.trim() ? $("colle").value.trim() + "\n\n" : "") + t; appliquerColle(); majEffacer(); })) return;
   try {
     if (navigator.clipboard.read) {
       let image = false;
@@ -1051,6 +1064,7 @@ $("dcolle").addEventListener("input", () => {
   analyserDos();
 });
 $("dpaste").addEventListener("click", async () => {
+  if (await collerAppli(captureDos, t => { $("dcolle").value = ($("dcolle").value.trim() ? $("dcolle").value.trim() + "\n\n" : "") + t; $("dcolle").dispatchEvent(new Event("input")); })) return;
   try {
     if (navigator.clipboard.read) {
       let image = false;
@@ -1140,14 +1154,21 @@ $("del").addEventListener("click", () => {
 
 /* ---------- sauvegarde / restauration ---------- */
 $("exp").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(load(), null, 1)], { type: "application/json" });
+  // Le fichier garde les dossiers ET les noms des cases (utile pour passer à l'appli du téléphone).
+  const donnees = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^plu-/.test(k)) donnees[k] = localStorage.getItem(k); }
+  const blob = new Blob([JSON.stringify({ app: "dossiers-plu", date: new Date().toISOString(), dossiers: load(), donnees }, null, 1)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
   a.download = "dossiers-plu-" + new Date().toISOString().slice(0, 10) + ".json"; document.body.appendChild(a); a.click(); a.remove();
 });
 $("imp").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
-    const inc = JSON.parse(await f.text()); if (!Array.isArray(inc)) throw 0;
+    const o = JSON.parse(await f.text());
+    // ancien fichier : la liste des dossiers ; nouveau fichier : { dossiers, donnees } avec aussi les noms des cases
+    let inc = Array.isArray(o) ? o : (o && Array.isArray(o.dossiers)) ? o.dossiers : null;
+    if (!inc && o && o.donnees && o.donnees[LS]) inc = JSON.parse(o.donnees[LS]);
+    if (!Array.isArray(inc)) throw 0;
+    if (o && o.donnees && o.donnees["plu-cases-v1"] && !localStorage.getItem("plu-cases-v1")) { localStorage.setItem("plu-cases-v1", o.donnees["plu-cases-v1"]); }
     const a = load(); inc.forEach(d => { if (d && d.id && !a.some(x => x.id === d.id)) a.push(d); }); store(a); renderList();
     alertErr("");
   } catch (err) { alertErr("Ce fichier n'est pas une sauvegarde de dossiers PLU."); }
